@@ -254,4 +254,46 @@ class BaseSessionCallbackTest {
         assertEquals(1, sent.size)
         assertFalse(sent[0].isHeart)
     }
+
+    @Test
+    fun updateMediaNotificationCustomLayout_skipsUnchangedButtonsAndSendsChangedOnes() {
+        val context = mock<Context>()
+        val service = mock<BaseMediaService>()
+        val session = mock<MediaSession>()
+        val controller = mock<ControllerInfo>()
+        val player = mock<Player>()
+        val app = mock<App>()
+        val preferences = mock<SharedPreferences>()
+
+        whenever(context.getString(anyInt())).thenReturn("mock_string")
+        whenever(preferences.getString(any(), any())).thenReturn("[heartID]")
+        whenever(app.preferences).thenReturn(preferences)
+        whenever(session.player).thenReturn(player)
+        whenever(session.mediaNotificationControllerInfo).thenReturn(controller)
+        whenever(player.currentMediaItem).thenReturn(null)
+        whenever(player.shuffleModeEnabled).thenReturn(false)
+        whenever(player.repeatMode).thenReturn(Player.REPEAT_MODE_OFF)
+
+        mockStatic(App::class.java).use { appStatic ->
+            appStatic.`when`<App> { App.getInstance() }.thenReturn(app)
+
+            mockConstruction(SessionCommand::class.java).use {
+                val callback = object : BaseSessionCallback(context, service) {
+                    fun triggerUpdate() {
+                        updateMediaNotificationCustomLayout(session)
+                    }
+                }
+
+                // Player events fire far more often than the buttons change; an identical
+                // list must not be pushed to the notification controller again.
+                callback.triggerUpdate()
+                callback.triggerUpdate()
+                verify(session, times(1)).setMediaButtonPreferences(any(), any())
+
+                whenever(player.shuffleModeEnabled).thenReturn(true)
+                callback.triggerUpdate()
+                verify(session, times(2)).setMediaButtonPreferences(any(), any())
+            }
+        }
+    }
 }

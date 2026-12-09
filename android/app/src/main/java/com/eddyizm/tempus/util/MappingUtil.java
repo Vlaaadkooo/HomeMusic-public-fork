@@ -73,6 +73,18 @@ public class MappingUtil {
         return -1;
     }
 
+    /**
+     * Subsonic durations are whole seconds; MediaMetadata wants milliseconds. Unknown or
+     * non-positive lengths stay unset (null) so consumers see "unknown" instead of a bogus 0:
+     * queue items without a duration are what SystemUI/AVRCP logs flag as duration=0 entries
+     * that do not match the playing item (see issue #11).
+     */
+    public static Long durationMsOf(Integer durationSeconds) {
+        return durationSeconds != null && durationSeconds > 0
+                ? durationSeconds.longValue() * 1000L
+                : null;
+    }
+
     public static MediaItem mapMediaItem(Child media) {
         try {
             Download downloaded = getCachedDownloads().get(media.getId());
@@ -147,6 +159,7 @@ public class MappingUtil {
                                     .setReleaseYear(media.getYear() != null ? media.getYear() : 0)
                                     .setAlbumTitle(media.getAlbum())
                                     .setArtist(media.getArtist())
+                                    .setDurationMs(durationMsOf(effective.getDuration()))
                                     .setArtworkUri(artworkUri)
                                     .setUserRating(new HeartRating(FavoriteRegistry.resolve(FavoriteRegistry.Kind.SONG, media.getId(), media.getStarred() != null && media.getStarred().getTime() > 0)))
                                     .setSupportedCommands(
@@ -272,6 +285,7 @@ public class MappingUtil {
                                 .setReleaseYear(media.getYear() != null ? media.getYear() : 0)
                                 .setAlbumTitle(media.getAlbum())
                                 .setArtist(media.getArtist())
+                                .setDurationMs(durationMsOf(media.getDuration()))
                                 .setExtras(bundle)
                                 .setIsBrowsable(false)
                                 .setIsPlayable(true)
@@ -390,6 +404,7 @@ public class MappingUtil {
                                 .setReleaseYear(podcastEpisode.getYear() != null ? podcastEpisode.getYear() : 0)
                                 .setAlbumTitle(podcastEpisode.getAlbum())
                                 .setArtist(podcastEpisode.getArtist())
+                                .setDurationMs(durationMsOf(podcastEpisode.getDuration()))
                                 .setArtworkUri(artworkUri)
                                 .setExtras(bundle)
                                 .setIsBrowsable(false)

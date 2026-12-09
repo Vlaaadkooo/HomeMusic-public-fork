@@ -93,6 +93,13 @@ public final class WidgetUpdateManager {
         final String albumLinkFinal = albumLink;
         final String artistLinkFinal = artistLink;
 
+        // The service calls this every second while playing to tick the widget's progress.
+        // With no widget placed that still triggered a Glide cover load per tick for nothing.
+        if (AppWidgetManager.getInstance(appCtx)
+                .getAppWidgetIds(new ComponentName(appCtx, WidgetProvider4x1.class)).length == 0) {
+            return;
+        }
+
         if (!TextUtils.isEmpty(coverArtId)) {
             CustomGlideRequest.loadAlbumArtBitmap(
                     appCtx,

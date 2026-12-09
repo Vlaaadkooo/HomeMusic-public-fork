@@ -414,8 +414,11 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
                 QueuePreloader.preload(this@BaseMediaService, player)
                 if (timeline.isEmpty) return
                 val window = Timeline.Window()
-                for (i in 0 until timeline.windowCount) {
-                    timeline.getWindow(i, window)
+                // Only the current track and the next ones in play order: prewarming every
+                // window queued a cover load per queue item on each timeline change, and the
+                // small bitmap cache evicted the current cover again in the process.
+                for (index in prewarmWindowIndices(timeline, player.currentMediaItemIndex)) {
+                    timeline.getWindow(index, window)
                     window.mediaItem.mediaMetadata.artworkUri?.let { bitmapLoader.prewarm(it) }
                 }
             }
@@ -1205,6 +1208,26 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
 }
 
 private const val WIDGET_UPDATE_INTERVAL_MS = 1000L
+
+/**
+ * Windows whose artwork is worth prewarming when the timeline changes: the current item and
+ * the next two in playback order (shuffle-aware). A resumed or downloaded queue can hold
+ * hundreds of windows; warming all of them on every timeline change (continuous play and the
+ * wave splice the queue constantly) floods the bitmap loader's executor and, with a cache
+ * sized in entries, evicts the current track's cover — the legacy session then republishes
+ * metadata without artwork and again once the load lands.
+ */
+internal fun prewarmWindowIndices(timeline: Timeline, currentIndex: Int): List<Int> {
+    if (currentIndex < 0 || currentIndex >= timeline.windowCount) return emptyList()
+    val indices = mutableListOf(currentIndex)
+    var next = timeline.getNextWindowIndex(currentIndex, Player.REPEAT_MODE_OFF, true)
+    while (next != C.INDEX_UNSET && indices.size < 3) {
+        indices.add(next)
+        next = timeline.getNextWindowIndex(next, Player.REPEAT_MODE_OFF, true)
+    }
+    return indices
+}
+
 // How often to re-persist the resume point (and server bookmark) during playback, so a
 // force-close or stop mid-playback still lands within a few seconds of where you were.
 private const val RESUME_SAVE_INTERVAL_MS = 15000L

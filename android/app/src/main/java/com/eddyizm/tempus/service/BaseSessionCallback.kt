@@ -186,6 +186,12 @@ open class BaseSessionCallback(
 
     private var currentSession: MediaSession? = null
 
+    // The button list last sent to the media-notification controller. Player events fire on
+    // every metadata/transport change, most of which leave the buttons untouched; re-sending an
+    // identical list makes SystemUI rebuild its media controls for nothing, and a steady stream
+    // of no-op updates is what the platform logs as "tried to update with no new data" (#11).
+    private var lastSentMediaButtonPreferences: List<CommandButton>? = null
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val layoutUpdate =
@@ -227,6 +233,7 @@ open class BaseSessionCallback(
             Log.d(TAG, "onConnect: remove and add listener")
             currentSession?.let { session.player.removeListener(playerListener) }
             currentSession = session
+            lastSentMediaButtonPreferences = null
             session.player.addListener(playerListener)
             FavoriteRegistry.onChange = Runnable {
                 mainHandler.removeCallbacks(layoutUpdate)
@@ -238,9 +245,11 @@ open class BaseSessionCallback(
             session.isAutomotiveController(controller) ||
             session.isAutoCompanionController(controller)
         ) {
+        val preferences = buildMediaButtonPreferences(session.player)
+        lastSentMediaButtonPreferences = preferences
         return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
             .setAvailableSessionCommands(mediaNotificationSessionCommands)
-            .setMediaButtonPreferences(buildMediaButtonPreferences(session.player))
+            .setMediaButtonPreferences(preferences)
             .build()
         }
 
@@ -289,10 +298,12 @@ open class BaseSessionCallback(
         isRatingPending: Boolean = false
     ) {
         val controller = session.mediaNotificationControllerInfo ?: return
-        session.setMediaButtonPreferences(
-            controller,
-            buildMediaButtonPreferences(session.player, isRatingPending)
-        )
+        val buttons = buildMediaButtonPreferences(session.player, isRatingPending)
+        // CommandButton equality ignores extras (ours are empty); an unchanged list was
+        // already applied by the controller, so sending it again is a pure no-op update.
+        if (buttons == lastSentMediaButtonPreferences) return
+        lastSentMediaButtonPreferences = buttons
+        session.setMediaButtonPreferences(controller, buttons)
     }
 
     // Pinned transport controls + the custom buttons (each in SLOT_OVERFLOW), built as one

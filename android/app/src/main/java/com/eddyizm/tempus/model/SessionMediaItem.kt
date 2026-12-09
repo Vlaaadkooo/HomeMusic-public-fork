@@ -263,6 +263,7 @@ class SessionMediaItem() {
                     .setReleaseYear(year ?: 0)
                     .setAlbumTitle(album)
                     .setArtist(artist)
+                    .setDurationMs(duration?.takeIf { it > 0 }?.let { it.toLong() * 1000L })
                     .setArtworkUri(artworkUri)
                     .setUserRating(HeartRating(if (type == Constants.MEDIA_TYPE_MUSIC) FavoriteRegistry.resolve(FavoriteRegistry.Kind.SONG, id, starred != null) else starred != null))
                     .setSupportedCommands(
