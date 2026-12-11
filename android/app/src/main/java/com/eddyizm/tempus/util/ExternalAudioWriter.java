@@ -89,6 +89,7 @@ public class ExternalAudioWriter {
 
     static void downloadToUserDirectory(Context context, Child child, String playlistId, String playlistName, boolean automatic) {
         if (context == null || child == null) return;
+        if (!PENDING.add(child.getId())) return;
         Context appContext = context.getApplicationContext();
         MediaItem mediaItem = MappingUtil.mapDownload(child);
         String fallbackName = child.getTitle() != null ? child.getTitle() : child.getId();
@@ -98,7 +99,6 @@ public class ExternalAudioWriter {
         DownloadProgressState progress = automatic ? DownloadProgressState.silent() : DownloadProgressState.getInstance();
         progress.onEnqueue(appContext);
 
-        PENDING.add(child.getId());
         EXECUTOR.execute(() -> {
             try {
                 performDownload(appContext, mediaItem, fallbackName, child, playlistId, playlistName, progress, automatic);
