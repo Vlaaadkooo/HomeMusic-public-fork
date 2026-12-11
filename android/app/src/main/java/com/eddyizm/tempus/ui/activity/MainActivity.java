@@ -48,6 +48,7 @@ import com.eddyizm.tempus.databinding.ActivityMainBinding;
 import com.eddyizm.tempus.github.utils.UpdateUtil;
 import com.eddyizm.tempus.helper.ThemeHelper;
 import com.eddyizm.tempus.homemusic.HomeMusic;
+import com.eddyizm.tempus.homemusic.HomeServerStatus;
 import com.eddyizm.tempus.navigation.NavigationController;
 import com.eddyizm.tempus.navigation.NavigationHelper;
 import com.eddyizm.tempus.service.MediaManager;
@@ -57,7 +58,6 @@ import com.eddyizm.tempus.navigation.BottomSheetController;
 import com.eddyizm.tempus.navigation.BottomSheetHelper;
 import com.eddyizm.tempus.ui.dialog.ConnectionAlertDialog;
 import com.eddyizm.tempus.ui.dialog.GithubTempoUpdateDialog;
-import com.eddyizm.tempus.ui.dialog.ServerUnreachableDialog;
 import com.eddyizm.tempus.ui.fragment.PlayerBottomSheetFragment;
 import com.eddyizm.tempus.ui.fragment.SettingsFragment;
 import com.eddyizm.tempus.ui.login.LoginActivity;
@@ -77,6 +77,7 @@ import com.google.android.material.navigation.NavigationView;
 import com.google.common.util.concurrent.MoreExecutors;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 
@@ -182,7 +183,8 @@ public class MainActivity extends BaseActivity {
     @Override
     protected void onStart() {
         super.onStart();
-        pingServer();
+        HomeServerStatus.attach(this);
+        pingServer(false);
         initService();
         consumePendingPlaybackIntent();
         consumePendingNowPlayingIntent();
@@ -192,7 +194,7 @@ public class MainActivity extends BaseActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        pingServer();
+        pingServer(false);
         toggleNavigationDrawerLockOnOrientationChange();
     }
 
@@ -209,7 +211,7 @@ public class MainActivity extends BaseActivity {
         boolean wasOpen = isLocalNetworkRequestOpen();
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         // On Android 17 a request the user denied for good is answered with no prompt, after onResume.
-        if (wasOpen && !isLocalNetworkRequestOpen() && getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) pingServer();
+        if (wasOpen && !isLocalNetworkRequestOpen() && getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) pingServer(false);
     }
 
     @Override
@@ -577,6 +579,7 @@ public class MainActivity extends BaseActivity {
         Preferences.setPassword(null);
         Preferences.setServer(null);
         Preferences.setLocalAddress(null);
+        Preferences.setTailscaleAddress(null);
         Preferences.setUser(null);
         Preferences.setClientCert(null);
 
@@ -612,81 +615,103 @@ public class MainActivity extends BaseActivity {
         }
     }
 
-    private void pingServer() {
+    /** A check the user asked for (the unreachable dialog, a network change): it does not wait for one running. */
+    public void retryServerCheck() {
+        pingServer(true);
+    }
+
+    // force: a retry or a network change; otherwise a check already running, or a fresh answer, is kept.
+    private void pingServer(boolean force) {
         if (Preferences.getToken() == null && Preferences.getPassword() == null) return;
         if (isLocalNetworkRequestOpen()) {
             ConnectionUtil.deferPing();
             return;
         }
 
-        ConnectionUtil.markPingIssued();
         ConnectionUtil.endPingDeferral();
+        if (HomeServerStatus.isForcedOffline()) {
+            HomeServerStatus.syncBanner(this);
+            return;
+        }
 
-        if (Preferences.isInUseServerAddressLocal()) {
+        boolean local = Preferences.isInUseServerAddressLocal();
+        // A probe is deciding the address, and it falls back to a ping when none answers.
+        if (!local && outstandingProbe != null) return;
+        if (!local && Preferences.isServerSwitchable()) {
+            ConnectionUtil.markPingIssued();
+            probeAlternate(0);
+            return;
+        }
+
+        long check = HomeServerStatus.beginCheck(force);
+        if (check < 0) return;
+        ConnectionUtil.markPingIssued();
+
+        if (local) {
             mainViewModel.ping().observe(this, subsonicResponse -> {
+                ConnectionUtil.markPingAnswered();
+                if (!HomeServerStatus.isCurrent(check)) return;
                 if (subsonicResponse == null) {
-                    // onStart and onResume each ping, so two failures arrive for one unreachable
-                    // address, and the toggle below would put the second one straight back on it.
-                    ConnectionUtil.markPingAnswered();
-                    if (!Preferences.isInUseServerAddressLocal()) return;
-                    HomeMusic.onServerUnreachable(this);
+                    if (!Preferences.isInUseServerAddressLocal()) {
+                        HomeServerStatus.abort(check);
+                        return;
+                    }
 
-                    // Switching only helps when remote and local are different addresses. When
-                    // they're equal (issue #242) switchInUseServerAddress() is a no-op, so we'd
-                    // re-enter this branch forever (ping/refresh/resetView loop). Treat that case
-                    // like an unreachable server instead of looping.
+                    // The address in use is an alternate (LAN or Tailscale), never the public one, so
+                    // switching goes back to the public address. An alternate equal to it (issue #242) is
+                    // not one: Preferences.getAlternateServerAddresses() leaves it out.
                     String server = Preferences.getServer();
-                    if (server != null && !server.equals(Preferences.getLocalAddress())) {
+                    if (server != null) {
                         Preferences.setServerSwitchableTimer();
                         Preferences.switchInUseServerAddress();
                         App.refreshSubsonicClient();
-                        pingServer();
+                        pingServer(true);
                         resetView();
-                    } else if (Preferences.showServerUnreachableDialog()) {
-                        ServerUnreachableDialog dialog = new ServerUnreachableDialog();
-                        dialog.show(getSupportFragmentManager(), null);
+                    } else {
+                        HomeServerStatus.onUnanswered(this, check);
                     }
                 } else {
-                    ConnectionUtil.markPingAnswered();
                     Preferences.setOpenSubsonic(subsonicResponse.getOpenSubsonic() != null && subsonicResponse.getOpenSubsonic());
+                    HomeServerStatus.onAnswered(this, check);
                     HomeMusic.onServerAnswered(this);
                 }
             });
         } else {
-            if (outstandingProbe != null) {
-                // A probe is deciding the address, and it falls back to this ping when none answers.
+            mainViewModel.ping().observe(this, subsonicResponse -> {
                 ConnectionUtil.markPingAnswered();
-            } else if (Preferences.isServerSwitchable()) {
-                probeLocalAddress();
-            } else {
-                mainViewModel.ping().observe(this, subsonicResponse -> {
-                    ConnectionUtil.markPingAnswered();
-                    if (subsonicResponse == null) {
-                        // A local address answered since, so this failure is stale. It matters
-                        // because one of the dialog's buttons clears the session and the queue.
-                        if (Preferences.isInUseServerAddressLocal() || outstandingProbe != null) return;
-
-                        HomeMusic.onServerUnreachable(this);
-                        if (Preferences.showServerUnreachableDialog()) {
-                            ServerUnreachableDialog dialog = new ServerUnreachableDialog();
-                            dialog.show(getSupportFragmentManager(), null);
-                        }
-                    } else {
-                        Preferences.setOpenSubsonic(subsonicResponse.getOpenSubsonic() != null && subsonicResponse.getOpenSubsonic());
-                        HomeMusic.onServerAnswered(this);
+                if (!HomeServerStatus.isCurrent(check)) return;
+                if (subsonicResponse == null) {
+                    // A local address answered since, so this failure is stale. It matters
+                    // because one of the dialog's buttons clears the session and the queue.
+                    if (Preferences.isInUseServerAddressLocal() || outstandingProbe != null) {
+                        HomeServerStatus.abort(check);
+                        return;
                     }
-                });
-            }
+                    HomeServerStatus.onUnanswered(this, check);
+                } else {
+                    Preferences.setOpenSubsonic(subsonicResponse.getOpenSubsonic() != null && subsonicResponse.getOpenSubsonic());
+                    HomeServerStatus.onAnswered(this, check);
+                    HomeMusic.onServerAnswered(this);
+                }
+            });
         }
     }
 
     // Probed on a client of its own, so the app is never moved onto an address that has not
-    // answered. A probe that fails changes nothing.
-    private void probeLocalAddress() {
+    // answered. The alternates are tried in turn (LAN, then Tailscale); when none answers, the public
+    // address is asked. A probe that fails changes nothing.
+    private void probeAlternate(int index) {
+        List<String> alternates = Preferences.getAlternateServerAddresses();
+        if (index >= alternates.size()) {
+            // The window is stamped first, or a probe slower than the window sends this call into another probe.
+            Preferences.setServerSwitchableTimer();
+            pingServer(true);
+            return;
+        }
         // Not stamped here on purpose. The window outlives the activity and the probe does not, so
         // stamping at send left a recreated activity unable to probe for fifteen seconds.
-        String probedAddress = Preferences.getLocalAddress();
-        LiveData<SubsonicResponse> probe = mainViewModel.pingLocalAddress();
+        String probedAddress = alternates.get(index);
+        LiveData<SubsonicResponse> probe = mainViewModel.pingAddress(probedAddress);
         outstandingProbe = probe;
 
         probe.observe(this, subsonicResponse -> {
@@ -694,17 +719,16 @@ public class MainActivity extends BaseActivity {
             boolean isCurrentProbe = probe == outstandingProbe;
             if (isCurrentProbe) outstandingProbe = null;
 
-            // A server change moves the local address, so a late answer would carry the wrong credentials.
+            // A server change moves the alternates, so a late answer would carry the wrong credentials.
             if (!isCurrentProbe
                     || subsonicResponse == null
-                    || !probedAddress.equals(Preferences.getLocalAddress())) {
+                    || !Preferences.getAlternateServerAddresses().contains(probedAddress)) {
                 ConnectionUtil.markPingAnswered();
 
-                // No local address answered, so ask the public one. The window is stamped first, or
-                // a probe slower than the window sends this call into another probe.
+                // This alternate did not answer, so the next one is asked.
                 if (isCurrentProbe && subsonicResponse == null) {
-                    Preferences.setServerSwitchableTimer();
-                    pingServer();
+                    ConnectionUtil.markPingIssued();
+                    probeAlternate(index + 1);
                 }
                 return;
             }
@@ -715,6 +739,7 @@ public class MainActivity extends BaseActivity {
             // Released only once the client points at the new address, or a mapping waking in
             // between reads the new address and the old client.
             ConnectionUtil.markPingAnswered();
+            HomeServerStatus.onProbeAnswered(this);
 
             // The screens were built against the address just left, so they are built again. The
             // old code did this on every switch, and this runs only when the probe succeeded.

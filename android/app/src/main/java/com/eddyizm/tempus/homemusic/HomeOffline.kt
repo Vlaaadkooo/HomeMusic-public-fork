@@ -45,8 +45,12 @@ object HomeOffline {
     private const val PREFS = "homemusic_offline"
     private const val KEY_FOLDERS = "music_folders"
 
-    /** No usable network: Tempus answers from its HTTP cache (`CacheUtil.offlineInterceptor`). */
-    private fun offline() = !CacheUtil.isConnected()
+    /** No usable network, or the music server not answering or chosen offline: the phone's copies are shown. */
+    private fun offline() = !CacheUtil.isConnected() || HomeServerStatus.isEffectiveOffline()
+
+    /** For the callers outside this object: HomeMusic and offline (see [offline]). */
+    @JvmStatic
+    fun offlineNow(): Boolean = HubConfig.isEnabled() && offline()
 
     private fun downloads(): List<Child> = DownloadRepository().allDownloads
 

@@ -8,6 +8,7 @@ import android.net.NetworkInfo;
 import android.os.Build;
 
 import com.eddyizm.tempus.App;
+import com.eddyizm.tempus.homemusic.HomeServerStatus;
 
 import okhttp3.Interceptor;
 import okhttp3.Request;
@@ -31,7 +32,7 @@ public class CacheUtil {
 
     public Interceptor offlineInterceptor = chain -> {
         Request request = chain.request();
-        if (!isConnected()) {
+        if (!isConnected() || HomeServerStatus.isForcedOffline()) {
             request = request.newBuilder()
                     .header("Cache-Control", "public, only-if-cached, max-stale=" + maxStale)
                     .removeHeader("Pragma")

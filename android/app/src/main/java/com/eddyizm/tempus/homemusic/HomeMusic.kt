@@ -6,10 +6,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
-import android.view.View
 import android.webkit.CookieManager
 import androidx.media3.common.util.UnstableApi
-import com.eddyizm.tempus.R
 import com.eddyizm.tempus.ui.activity.MainActivity
 import com.eddyizm.tempus.ui.dialog.BatteryOptimizationDialog
 import com.eddyizm.tempus.util.DownloadRepair
@@ -43,24 +41,10 @@ object HomeMusic {
     @JvmStatic
     fun deferBatteryDialog(): Boolean = HubConfig.isEnabled()
 
-    /** The server does not answer: the offline strip says so (Tempus shows it only when the phone has no network). */
-    @JvmStatic
-    fun onServerUnreachable(activity: MainActivity) {
-        if (!HubConfig.isEnabled()) return
-        val strip = activity.bind?.offlineModeTextView ?: return
-        strip.setText(R.string.homemusic_server_offline)
-        strip.visibility = View.VISIBLE
-    }
-
+    /** The music server answered (the strip is set by [HomeServerStatus]): the battery question may follow. */
     @JvmStatic
     fun onServerAnswered(activity: MainActivity) {
         if (!HubConfig.isEnabled()) return
-        activity.bind?.offlineModeTextView?.let { strip ->
-            if (strip.text == activity.getString(R.string.homemusic_server_offline)) {
-                strip.setText(R.string.activity_info_offline_mode)
-                strip.visibility = View.GONE
-            }
-        }
         if (batteryAsked) return
         batteryAsked = true
         val power = activity.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -92,6 +76,7 @@ object HomeMusic {
 
     @JvmStatic
     fun onStop() {
+        HomeServerStatus.detach()
         if (!HubConfig.isEnabled()) return
         HubEvents.stop()
     }
