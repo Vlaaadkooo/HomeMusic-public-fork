@@ -129,7 +129,12 @@ public class DownloaderManager {
     }
 
     public void remove(MediaItem mediaItem, com.eddyizm.tempus.model.Download download) {
-        DownloadService.sendRemoveDownload(context, DownloaderService.class, mediaItem.mediaId, false);
+        try {
+            DownloadService.sendRemoveDownload(context, DownloaderService.class, mediaItem.mediaId, false);
+        } catch (IllegalStateException e) {
+            Log.w(TAG, "Download service not started for removal of " + mediaItem.mediaId, e);
+            return;
+        }
         deleteDatabase(download.getId());
         downloads.remove(download.getId());
     }
