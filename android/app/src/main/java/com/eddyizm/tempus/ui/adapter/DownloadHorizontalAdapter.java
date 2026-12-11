@@ -92,20 +92,25 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
         return grouped.size();
     }
 
-    /** Groups the songs on a background thread; the result is applied on the main thread. */
+    /**
+     * Groups the songs on a background thread; the result is applied on the main thread.
+     * {@code view} is the layout to show and {@code filterKey}/{@code filterValue} the active
+     * filter, which is kept separately so a missing filter value cannot silently change the view.
+     */
     public void setItems(String view, String filterKey, String filterValue, List<Child> songs) {
-        String resolvedView = filterValue != null ? view : filterKey;
+        String resolvedView = DownloadGrouping.normalizeView(view);
+        List<Child> resolvedSongs = songs == null ? Collections.emptyList() : songs;
         int request = latestRequest.incrementAndGet();
 
         GROUPING.execute(() -> {
-            DownloadGrouping.Result result = DownloadGrouping.compute(resolvedView, filterKey, filterValue, songs);
+            DownloadGrouping.Result result = DownloadGrouping.compute(resolvedView, filterKey, filterValue, resolvedSongs);
             mainHandler.post(() -> {
                 if (request != latestRequest.get()) return;
 
                 this.view = resolvedView;
                 this.filterKey = filterKey;
                 this.filterValue = filterValue;
-                this.songs = songs;
+                this.songs = resolvedSongs;
                 this.grouped = result.grouped;
                 this.shuffling = result.shuffling;
                 this.counts = result.counts;
@@ -198,7 +203,9 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
         Child song = grouped.get(position);
 
         holder.item.downloadedItemTitleTextView.setText(song.getAlbum());
-        holder.item.downloadedItemSubtitleTextView.setText(holder.itemView.getContext().getString(R.string.download_item_single_subtitle_formatter, countOf(song.getAlbumId())));
+        holder.item.downloadedItemSubtitleTextView.setText(holder.itemView.getContext().getString(
+                R.string.download_item_single_subtitle_formatter,
+                countOf(DownloadGrouping.groupValue(Constants.DOWNLOAD_TYPE_ALBUM, song))));
         holder.item.downloadedItemPreTextView.setText(albumArtistOrArtist(song));
 
         CustomGlideRequest.Builder
@@ -221,7 +228,9 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
         Child song = grouped.get(position);
 
         holder.item.downloadedItemTitleTextView.setText(song.getArtist());
-        holder.item.downloadedItemSubtitleTextView.setText(holder.itemView.getContext().getString(R.string.download_item_single_subtitle_formatter, countOf(song.getArtistId())));
+        holder.item.downloadedItemSubtitleTextView.setText(holder.itemView.getContext().getString(
+                R.string.download_item_single_subtitle_formatter,
+                countOf(DownloadGrouping.groupValue(Constants.DOWNLOAD_TYPE_ARTIST, song))));
 
         CustomGlideRequest.Builder
                 .from(holder.itemView.getContext(), song.getCoverArtId(), CustomGlideRequest.ResourceType.Song)
@@ -248,7 +257,9 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
         Child song = grouped.get(position);
 
         holder.item.downloadedItemTitleTextView.setText(String.valueOf(song.getYear()));
-        holder.item.downloadedItemSubtitleTextView.setText(holder.itemView.getContext().getString(R.string.download_item_single_subtitle_formatter, countOf(song.getYear().toString())));
+        holder.item.downloadedItemSubtitleTextView.setText(holder.itemView.getContext().getString(
+                R.string.download_item_single_subtitle_formatter,
+                countOf(DownloadGrouping.groupValue(Constants.DOWNLOAD_TYPE_YEAR, song))));
 
         holder.item.itemCoverImageView.setVisibility(View.GONE);
         holder.item.downloadedItemMoreButton.setVisibility(View.VISIBLE);
@@ -318,19 +329,23 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
                     click.onMediaClick(bundle);
                     break;
                 case Constants.DOWNLOAD_TYPE_ALBUM:
-                    bundle.putString(Constants.DOWNLOAD_TYPE_ALBUM, grouped.get(getBindingAdapterPosition()).getAlbumId());
+                    bundle.putString(Constants.DOWNLOAD_TYPE_ALBUM,
+                            DownloadGrouping.groupValue(Constants.DOWNLOAD_TYPE_ALBUM, grouped.get(getBindingAdapterPosition())));
                     click.onAlbumClick(bundle);
                     break;
                 case Constants.DOWNLOAD_TYPE_ARTIST:
-                    bundle.putString(Constants.DOWNLOAD_TYPE_ARTIST, grouped.get(getBindingAdapterPosition()).getArtistId());
+                    bundle.putString(Constants.DOWNLOAD_TYPE_ARTIST,
+                            DownloadGrouping.groupValue(Constants.DOWNLOAD_TYPE_ARTIST, grouped.get(getBindingAdapterPosition())));
                     click.onArtistClick(bundle);
                     break;
                 case Constants.DOWNLOAD_TYPE_GENRE:
-                    bundle.putString(Constants.DOWNLOAD_TYPE_GENRE, grouped.get(getBindingAdapterPosition()).getGenre());
+                    bundle.putString(Constants.DOWNLOAD_TYPE_GENRE,
+                            DownloadGrouping.groupValue(Constants.DOWNLOAD_TYPE_GENRE, grouped.get(getBindingAdapterPosition())));
                     click.onGenreClick(bundle);
                     break;
                 case Constants.DOWNLOAD_TYPE_YEAR:
-                    bundle.putString(Constants.DOWNLOAD_TYPE_YEAR, grouped.get(getBindingAdapterPosition()).getYear().toString());
+                    bundle.putString(Constants.DOWNLOAD_TYPE_YEAR,
+                            DownloadGrouping.groupValue(Constants.DOWNLOAD_TYPE_YEAR, grouped.get(getBindingAdapterPosition())));
                     click.onYearClick(bundle);
                     break;
                 case Constants.DOWNLOAD_TYPE_PLAYLIST:
@@ -360,16 +375,20 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
                     filteredSongs.add(grouped.get(getBindingAdapterPosition()));
                     break;
                 case Constants.DOWNLOAD_TYPE_ALBUM:
-                    filteredSongs.addAll(DownloadGrouping.filter(Constants.DOWNLOAD_TYPE_ALBUM, grouped.get(getBindingAdapterPosition()).getAlbumId(), songs));
+                    filteredSongs.addAll(DownloadGrouping.filter(Constants.DOWNLOAD_TYPE_ALBUM,
+                            DownloadGrouping.groupValue(Constants.DOWNLOAD_TYPE_ALBUM, grouped.get(getBindingAdapterPosition())), songs));
                     break;
                 case Constants.DOWNLOAD_TYPE_ARTIST:
-                    filteredSongs.addAll(DownloadGrouping.filter(Constants.DOWNLOAD_TYPE_ARTIST, grouped.get(getBindingAdapterPosition()).getArtistId(), songs));
+                    filteredSongs.addAll(DownloadGrouping.filter(Constants.DOWNLOAD_TYPE_ARTIST,
+                            DownloadGrouping.groupValue(Constants.DOWNLOAD_TYPE_ARTIST, grouped.get(getBindingAdapterPosition())), songs));
                     break;
                 case Constants.DOWNLOAD_TYPE_GENRE:
-                    filteredSongs.addAll(DownloadGrouping.filter(Constants.DOWNLOAD_TYPE_GENRE, grouped.get(getBindingAdapterPosition()).getGenre(), songs));
+                    filteredSongs.addAll(DownloadGrouping.filter(Constants.DOWNLOAD_TYPE_GENRE,
+                            DownloadGrouping.groupValue(Constants.DOWNLOAD_TYPE_GENRE, grouped.get(getBindingAdapterPosition())), songs));
                     break;
                 case Constants.DOWNLOAD_TYPE_YEAR:
-                    filteredSongs.addAll(DownloadGrouping.filter(Constants.DOWNLOAD_TYPE_YEAR, grouped.get(getBindingAdapterPosition()).getYear().toString(), songs));
+                    filteredSongs.addAll(DownloadGrouping.filter(Constants.DOWNLOAD_TYPE_YEAR,
+                            DownloadGrouping.groupValue(Constants.DOWNLOAD_TYPE_YEAR, grouped.get(getBindingAdapterPosition())), songs));
                     break;
                 case Constants.DOWNLOAD_TYPE_PLAYLIST:
                     if (grouped.get(getBindingAdapterPosition()) instanceof Download) {

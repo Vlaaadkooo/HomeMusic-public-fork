@@ -28,6 +28,11 @@ data class AudioMatchCandidate(
  * incomplete metadata; ambiguous candidates are deliberately left as local-only files.
  */
 object ExternalAudioMatch {
+    private val LEADING_TRACK_NUMBER = Regex("^\\s*\\d{1,3}\\s*[-._)]\\s*")
+    private val ALBUM_IN_PARENTHESES = Regex("^(.*?)\\s*\\(([^()]*)\\)$")
+    private val ARTIST_SEPARATOR = Regex("\\s+-\\s+")
+    private val FEATURING = Regex("(?i)\\b(feat(?:uring)?|ft)\\b")
+
     fun findUniqueMatch(
         file: AudioMatchMetadata,
         candidates: List<AudioMatchCandidate>,
@@ -90,13 +95,13 @@ object ExternalAudioMatch {
     @JvmStatic
     fun fromFileName(fileName: String): AudioMatchMetadata {
         val withoutExtension = fileName.substringBeforeLast('.', fileName)
-            .replace(Regex("^\\s*\\d{1,3}\\s*[-._)]\\s*"), "")
+            .replace(LEADING_TRACK_NUMBER, "")
             .trim()
 
-        val albumMatch = Regex("^(.*?)\\s*\\(([^()]*)\\)$").matchEntire(withoutExtension)
+        val albumMatch = ALBUM_IN_PARENTHESES.matchEntire(withoutExtension)
         val withoutAlbum = albumMatch?.groupValues?.get(1)?.trim() ?: withoutExtension
         val album = albumMatch?.groupValues?.get(2)?.trim()?.takeIf(String::isNotEmpty)
-        val separator = Regex("\\s+-\\s+").find(withoutAlbum)
+        val separator = ARTIST_SEPARATOR.find(withoutAlbum)
         if (separator == null) return AudioMatchMetadata(title = withoutAlbum, album = album)
 
         return AudioMatchMetadata(
@@ -155,17 +160,40 @@ object ExternalAudioMatch {
         return merged
     }
 
+    /** Removes the last extension; a leading dot or a trailing dot is not an extension. */
+    @JvmStatic
+    fun stripLastExtension(fileName: String): String {
+        val dot = fileName.lastIndexOf('.')
+        return if (dot >= 0 && dot < fileName.length - 1) fileName.substring(0, dot) else fileName
+    }
+
     @JvmStatic
     fun normalize(value: String?): String {
         if (value.isNullOrBlank()) return ""
         val decomposed = Normalizer.normalize(value, Normalizer.Form.NFKD)
-        val withoutMarks = decomposed.replace(Regex("\\p{Mn}+"), "")
-        val withoutFeaturingPunctuation = withoutMarks
-            .replace(Regex("(?i)\\b(feat(?:uring)?|ft)\\b"), " ")
-        return withoutFeaturingPunctuation
-            .lowercase(Locale.ROOT)
-            .replace(Regex("[^\\p{L}\\p{N}]+"), "")
+        val withoutMarks = keepCodePoints(decomposed) { Character.getType(it) != Character.NON_SPACING_MARK.toInt() }
+        val withoutFeaturingPunctuation = withoutMarks.replace(FEATURING, " ")
+        return keepCodePoints(withoutFeaturingPunctuation.lowercase(Locale.ROOT), ::isLetterOrNumber)
     }
+
+    private inline fun keepCodePoints(text: String, keep: (Int) -> Boolean): String {
+        val builder = StringBuilder(text.length)
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            if (keep(codePoint)) builder.appendCodePoint(codePoint)
+            index += Character.charCount(codePoint)
+        }
+        return builder.toString()
+    }
+
+    private fun isLetterOrNumber(codePoint: Int): Boolean =
+        Character.isLetter(codePoint) || when (Character.getType(codePoint)) {
+            Character.DECIMAL_DIGIT_NUMBER.toInt(),
+            Character.LETTER_NUMBER.toInt(),
+            Character.OTHER_NUMBER.toInt() -> true
+            else -> false
+        }
 
     private fun durationTolerance(duration: Int): Int = maxOf(3, (duration * 0.02).toInt())
 

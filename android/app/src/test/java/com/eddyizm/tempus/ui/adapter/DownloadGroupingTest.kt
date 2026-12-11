@@ -178,4 +178,83 @@ class DownloadGroupingTest {
         assertEquals(0, DownloadGrouping.countOf(emptyMap(), "absent"))
         assertEquals(0, DownloadGrouping.countOf(mapOf("a" to 1), null))
     }
+
+    @Test
+    fun filterIsAppliedBeforeGrouping_soAMatchingLaterTrackKeepsItsAlbum() {
+        val otherArtistFirst = song("10", albumId = "alb-x", artistId = "ar-other", artist = "Other")
+        val matchingSecond = song("11", albumId = "alb-x", artistId = "ar-z", artist = "Zed")
+
+        val result = DownloadGrouping.compute(
+            Constants.DOWNLOAD_TYPE_ALBUM,
+            Constants.DOWNLOAD_TYPE_ARTIST,
+            "ar-z",
+            listOf(otherArtistFirst, matchingSecond),
+        )
+
+        assertEquals(listOf("11"), result.grouped.map { it.id })
+    }
+
+    @Test
+    fun countsAreComputedFromFilteredSongs() {
+        val result = DownloadGrouping.compute(
+            Constants.DOWNLOAD_TYPE_ALBUM,
+            Constants.DOWNLOAD_TYPE_ARTIST,
+            "ar-a",
+            songs,
+        )
+
+        assertEquals(1, DownloadGrouping.countOf(result.counts, "alb-b"))
+        assertEquals(0, DownloadGrouping.countOf(result.counts, "alb-a"))
+    }
+
+    @Test
+    fun groupingFallsBackToNamesWhenLibraryIdsAreMissing() {
+        val local = song("local:1").apply {
+            album = "Local Album"
+            artist = "Local Artist"
+            genre = "Folk"
+            year = 2020
+        }
+
+        val album = DownloadGrouping.compute(Constants.DOWNLOAD_TYPE_ALBUM, Constants.DOWNLOAD_TYPE_ALBUM, null, listOf(local))
+        val artist = DownloadGrouping.compute(Constants.DOWNLOAD_TYPE_ARTIST, Constants.DOWNLOAD_TYPE_ARTIST, null, listOf(local))
+
+        assertEquals(listOf("local:1"), album.grouped.map { it.id })
+        assertEquals(DownloadGrouping.groupValue(Constants.DOWNLOAD_TYPE_ALBUM, local), "Local Album")
+        assertEquals(DownloadGrouping.groupValue(Constants.DOWNLOAD_TYPE_ARTIST, local), "Local Artist")
+        assertEquals(listOf("local:1"), artist.grouped.map { it.id })
+    }
+
+    @Test
+    fun filterMatchesAlbumAndArtistNamesWhenTheFilterValueIsAName() {
+        val local = song("local:1").apply {
+            album = "Local Album"
+            artist = "Local Artist"
+        }
+
+        assertEquals(
+            listOf(local),
+            DownloadGrouping.filter(Constants.DOWNLOAD_TYPE_ALBUM, "Local Album", listOf(local)),
+        )
+        assertEquals(
+            listOf(local),
+            DownloadGrouping.filter(Constants.DOWNLOAD_TYPE_ARTIST, "Local Artist", listOf(local)),
+        )
+    }
+
+    @Test
+    fun normalizeViewFallsBackToTracksForUnknownOrMissingValues() {
+        assertEquals(Constants.DOWNLOAD_TYPE_TRACK, DownloadGrouping.normalizeView(null))
+        assertEquals(Constants.DOWNLOAD_TYPE_TRACK, DownloadGrouping.normalizeView("unknown"))
+        assertEquals(Constants.DOWNLOAD_TYPE_ALBUM, DownloadGrouping.normalizeView(Constants.DOWNLOAD_TYPE_ALBUM))
+    }
+
+    @Test
+    fun computeWithNullSongsReturnsAnEmptyResult() {
+        val result = DownloadGrouping.compute(null, null, null, null)
+
+        assertTrue(result.grouped.isEmpty())
+        assertTrue(result.shuffling.isEmpty())
+        assertTrue(result.counts.isEmpty())
+    }
 }

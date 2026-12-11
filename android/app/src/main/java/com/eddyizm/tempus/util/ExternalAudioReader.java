@@ -20,6 +20,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
 
 public class ExternalAudioReader {
 
@@ -33,9 +34,12 @@ public class ExternalAudioReader {
     private static volatile boolean refreshInProgress = false;
     private static volatile boolean refreshQueued = false;
 
+    private static final Pattern UNSAFE_FILE_NAME_CHARS = Pattern.compile("[\\/:*?\\\"<>|]");
+    private static final Pattern WHITESPACE_RUN = Pattern.compile("\\s+");
+
     private static String sanitizeFileName(String name) {
-        String sanitized = name.replaceAll("[\\/:*?\\\"<>|]", "_");
-        sanitized = sanitized.replaceAll("\\s+", " ").trim();
+        String sanitized = UNSAFE_FILE_NAME_CHARS.matcher(name).replaceAll("_");
+        sanitized = WHITESPACE_RUN.matcher(sanitized).replaceAll(" ").trim();
         return sanitized;
     }
 
@@ -210,7 +214,7 @@ public class ExternalAudioReader {
             String existing = file.getName();
             if (existing == null) continue;
 
-            String base = existing.replaceFirst("\\.[^\\.]+$", "");
+            String base = ExternalAudioMatch.stripLastExtension(existing);
             String key = normalizeForComparison(base);
             addUniqueEntry(newEntries, ambiguousKeys, key, file);
             availableUris.add(file.getUri().toString());

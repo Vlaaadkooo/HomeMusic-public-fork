@@ -37,32 +37,41 @@ public final class DownloadGrouping {
     }
 
     public static Result compute(String view, String filterKey, String filterValue, List<Child> songs) {
+        String resolvedView = normalizeView(view);
         List<Child> uniqueSongs = deduplicateTracks(songs);
+        // Filter first: with a filter, a group must be represented by a matching song. Filtering after
+        // picking the first song of each group would hide an album when its first track does not match.
+        List<Child> filteredSongs = filter(filterKey, filterValue, uniqueSongs);
+
         List<Child> grouped = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        for (Child song : uniqueSongs) {
-            String key = groupKey(view, song);
+        for (Child song : filteredSongs) {
+            String key = groupKey(resolvedView, song);
             if (key == null || !seen.add(key)) continue;
-            if (filterValue == null || matchesFilter(filterKey, filterValue, song)) {
-                grouped.add(song);
-            }
+            grouped.add(song);
         }
 
-        if (Constants.DOWNLOAD_TYPE_ARTIST.equals(view)) {
+        if (Constants.DOWNLOAD_TYPE_ARTIST.equals(resolvedView)) {
             grouped.sort(Comparator.comparing(Child::getArtist, Comparator.nullsLast(Comparator.naturalOrder())));
         }
 
-        List<Child> shuffling;
-        if (filterValue == null) {
-            shuffling = new ArrayList<>(uniqueSongs);
-        } else {
-            shuffling = new ArrayList<>();
-            for (Child song : uniqueSongs) {
-                if (matchesFilter(filterKey, filterValue, song)) shuffling.add(song);
-            }
-        }
+        return new Result(grouped, new ArrayList<>(filteredSongs), countGroups(resolvedView, filteredSongs));
+    }
 
-        return new Result(grouped, shuffling, countGroups(view, uniqueSongs));
+    /** A known grouping type, falling back to tracks for a missing or stale preference. */
+    public static String normalizeView(String view) {
+        if (view == null) return Constants.DOWNLOAD_TYPE_TRACK;
+        switch (view) {
+            case Constants.DOWNLOAD_TYPE_TRACK:
+            case Constants.DOWNLOAD_TYPE_ALBUM:
+            case Constants.DOWNLOAD_TYPE_ARTIST:
+            case Constants.DOWNLOAD_TYPE_GENRE:
+            case Constants.DOWNLOAD_TYPE_YEAR:
+            case Constants.DOWNLOAD_TYPE_PLAYLIST:
+                return view;
+            default:
+                return Constants.DOWNLOAD_TYPE_TRACK;
+        }
     }
 
     /**
@@ -72,6 +81,7 @@ public final class DownloadGrouping {
      */
     private static List<Child> deduplicateTracks(List<Child> songs) {
         List<Child> unique = new ArrayList<>();
+        if (songs == null) return unique;
         Set<String> ids = new HashSet<>();
         for (Child song : songs) {
             if (song == null || !ids.add(song.getId())) continue;
@@ -123,6 +133,7 @@ public final class DownloadGrouping {
 
     /** Songs matching the filter, as the detail views expect; a null value keeps everything. */
     public static List<Child> filter(String filterKey, String filterValue, List<Child> songs) {
+        if (songs == null) return new ArrayList<>();
         if (filterValue == null) return new ArrayList<>(songs);
         List<Child> matches = new ArrayList<>();
         for (Child song : songs) {
@@ -139,13 +150,22 @@ public final class DownloadGrouping {
     }
 
     static String groupKey(String view, Child song) {
-        switch (view) {
+        return groupValue(view, song);
+    }
+
+    /**
+     * Value that identifies a group and can also be used as a filter value. Ids fall back to
+     * names because external files and old rows may have no library id at all.
+     */
+    public static String groupValue(String view, Child song) {
+        if (song == null) return null;
+        switch (normalizeView(view)) {
             case Constants.DOWNLOAD_TYPE_TRACK:
                 return song.getId();
             case Constants.DOWNLOAD_TYPE_ALBUM:
-                return song.getAlbumId();
+                return firstNonEmpty(song.getAlbumId(), song.getAlbum());
             case Constants.DOWNLOAD_TYPE_ARTIST:
-                return song.getArtistId();
+                return firstNonEmpty(song.getArtistId(), song.getArtist());
             case Constants.DOWNLOAD_TYPE_GENRE:
                 return song.getGenre();
             case Constants.DOWNLOAD_TYPE_YEAR:
@@ -155,6 +175,10 @@ public final class DownloadGrouping {
             default:
                 return null;
         }
+    }
+
+    private static String firstNonEmpty(String preferred, String fallback) {
+        return preferred != null && !preferred.isEmpty() ? preferred : fallback;
     }
 
     private static Map<String, Integer> countGroups(String view, List<Child> songs) {
@@ -169,18 +193,20 @@ public final class DownloadGrouping {
     }
 
     static boolean matchesFilter(String filterKey, String filterValue, Child song) {
-        if (filterKey == null) return true;
+        if (filterKey == null || filterValue == null || song == null) return true;
         switch (filterKey) {
             case Constants.DOWNLOAD_TYPE_TRACK:
                 return Objects.equals(song.getId(), filterValue);
             case Constants.DOWNLOAD_TYPE_ALBUM:
-                return Objects.equals(song.getAlbumId(), filterValue);
+                return Objects.equals(song.getAlbumId(), filterValue)
+                        || Objects.equals(song.getAlbum(), filterValue);
             case Constants.DOWNLOAD_TYPE_GENRE:
                 return Objects.equals(song.getGenre(), filterValue);
             case Constants.DOWNLOAD_TYPE_YEAR:
                 return Objects.equals(song.getYear(), parseYear(filterValue));
             case Constants.DOWNLOAD_TYPE_ARTIST:
-                return Objects.equals(song.getArtistId(), filterValue);
+                return Objects.equals(song.getArtistId(), filterValue)
+                        || Objects.equals(song.getArtist(), filterValue);
             case Constants.DOWNLOAD_TYPE_PLAYLIST:
                 return song instanceof Download && Objects.equals(((Download) song).getPlaylistId(), filterValue);
             default:

@@ -87,35 +87,40 @@ object ExternalAudioIndexer {
 
         // Local rows are committed before any network call, so «Скачанное» works offline.
         ExternalAudioReader.refreshCacheAsync()
+        val downloadedById = LinkedHashMap<String, Download>()
+        val roomCandidates = LinkedHashMap<String, AudioMatchCandidate>()
+        runCatching { dao.getAllSync() }.getOrDefault(emptyList())
+            .filterNot { it.id.startsWith(LOCAL_ID_PREFIX) }
+            .forEach { row ->
+                downloadedById[row.id] = row
+                matchCandidate(row)?.let { roomCandidates[it.id] = it }
+            }
         for ((localRecord, metadata) in pendingMatches) {
             val title = metadata.tags.title?.takeIf(String::isNotBlank) ?: continue
-            val downloadedRows = runCatching { dao.getAllSync() }.getOrDefault(emptyList())
-            val roomCandidates = downloadedRows
-                .filterNot { it.id.startsWith(LOCAL_ID_PREFIX) }
-                .mapNotNull(::matchCandidate)
             val serverSongs = if (NetworkUtil.isOffline()) emptyList() else searchLibrary(title).orEmpty()
-            val serverCandidates = serverSongs.mapNotNull(::matchCandidate)
             val candidatesById = LinkedHashMap<String, AudioMatchCandidate>()
-            serverCandidates.forEach { candidatesById[it.id] = it }
-            roomCandidates.forEach { candidatesById.putIfAbsent(it.id, it) }
+            serverSongs.mapNotNull(::matchCandidate).forEach { candidatesById[it.id] = it }
+            roomCandidates.values.forEach { candidatesById.putIfAbsent(it.id, it) }
             val match = ExternalAudioMatch.findUniqueMatch(
                 metadata.tags,
                 candidatesById.values.toList(),
             ) ?: continue
 
             val matchedChild = serverSongs.firstOrNull { it.id == match.id }
-                ?: downloadedRows.firstOrNull { it.id == match.id }
+                ?: downloadedById[match.id]
                 ?: continue
             val existingMatch = runCatching { dao.getOne(match.id) }.getOrNull()
             val keepUri = existingMatch?.downloadUri
                 ?.takeIf { hasAvailableLocalUri(appContext, it) }
                 ?: localRecord.downloadUri
-            ExternalAudioMatch.mergeMatchedDownload(
+            val merged = ExternalAudioMatch.mergeMatchedDownload(
                 matchedChild,
                 existingMatch,
                 keepUri,
                 metadata.embeddedCoverArtId,
             ).also(dao::insert)
+            downloadedById[merged.id] = merged
+            matchCandidate(merged)?.let { roomCandidates[it.id] = it }
             // Do not show the same track twice when the library already had a Room row.
             dao.deleteByIdAndUri(localRecord.id, localRecord.downloadUri.orEmpty())
             matchesAdded++

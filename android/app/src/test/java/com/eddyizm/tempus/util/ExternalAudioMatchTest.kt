@@ -111,6 +111,29 @@ class ExternalAudioMatchTest {
     }
 
     @Test
+    fun normalizeKeepsLettersAndNumbersAndDropsMarksFeaturingAndSymbols() {
+        assertEquals("dejavujayz", ExternalAudioMatch.normalize("Déjà Vu feat. Jay-Z"))
+        assertEquals("songartist", ExternalAudioMatch.normalize("Song ft. Artist"))
+        assertEquals("songx", ExternalAudioMatch.normalize("Song featuring X"))
+        assertEquals("featurex", ExternalAudioMatch.normalize("Feature X"))
+        assertEquals("esprit", ExternalAudioMatch.normalize("Ésprit"))
+        assertEquals("track2", ExternalAudioMatch.normalize("Track 2"))
+        assertEquals("rockroll", ExternalAudioMatch.normalize("Rock & Roll!! \uD83C\uDFB8"))
+        assertEquals("", ExternalAudioMatch.normalize(" !! "))
+        assertEquals("", ExternalAudioMatch.normalize(null))
+    }
+
+    @Test
+    fun stripLastExtensionRemovesOnlyARealExtension() {
+        assertEquals("a", ExternalAudioMatch.stripLastExtension("a.b"))
+        assertEquals("song.name", ExternalAudioMatch.stripLastExtension("song.name.flac"))
+        assertEquals("", ExternalAudioMatch.stripLastExtension(".mp3"))
+        assertEquals("a.", ExternalAudioMatch.stripLastExtension("a."))
+        assertEquals("a.b.", ExternalAudioMatch.stripLastExtension("a.b."))
+        assertEquals("track", ExternalAudioMatch.stripLastExtension("track"))
+    }
+
+    @Test
     fun uriBasedLocalIdIsStableAndNamespaced() {
         val first = ExternalAudioMatch.localId("content://example/document/track")
         assertEquals(first, ExternalAudioMatch.localId("content://example/document/track"))

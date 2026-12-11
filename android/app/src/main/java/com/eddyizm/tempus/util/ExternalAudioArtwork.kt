@@ -34,8 +34,11 @@ object ExternalAudioArtwork {
     fun getFile(context: Context, artworkId: String): File? {
         if (!artworkId.startsWith(PREFIX)) return null
         val hash = artworkId.removePrefix(PREFIX)
-        if (!hash.matches(Regex("[a-f0-9]{64}"))) return null
+        if (!isValidHash(hash)) return null
         return File(File(context.applicationContext.cacheDir, DIRECTORY), hash)
             .takeIf(File::isFile)
     }
+
+    internal fun isValidHash(hash: String): Boolean =
+        hash.length == 64 && hash.all { it in '0'..'9' || it in 'a'..'f' }
 }

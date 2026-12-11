@@ -487,13 +487,14 @@ public class ReplayGainUtil {
         if (upper.contains(tags[5])) target.setAlbumPeak(parseReplayGainTag(str));
     }
 
+    private static final java.util.regex.Pattern REPLAY_GAIN_VALUE =
+            java.util.regex.Pattern.compile(
+                    "(-?\\d+(?:\\.\\d+)?)\\s*(?:dB)?\\s*$",
+                    java.util.regex.Pattern.CASE_INSENSITIVE);
+
     private static float parseReplayGainTag(String entry) {
         try {
-            java.util.regex.Matcher matcher =
-                    java.util.regex.Pattern.compile(
-                            "(-?\\d+(?:\\.\\d+)?)\\s*(?:dB)?\\s*$",
-                            java.util.regex.Pattern.CASE_INSENSITIVE)
-                    .matcher(entry.trim());
+            java.util.regex.Matcher matcher = REPLAY_GAIN_VALUE.matcher(entry.trim());
             String lastMatch = null;
             while (matcher.find()) lastMatch = matcher.group(1);
             return lastMatch != null ? Float.parseFloat(lastMatch) : 0f;
