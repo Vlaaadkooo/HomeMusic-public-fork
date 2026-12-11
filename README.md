@@ -4,6 +4,8 @@
 > улучшения для работы в реальных условиях (домашний сервер, Tailscale, мобильный интернет,
 > оффлайн-режим). Базовая функциональность и инструкции ниже сохранены.
 
+Репозиторий этого форка: https://github.com/Vlaaadkooo/HomeMusic-public-fork (ветка по умолчанию — `master`).
+
 ## Что добавлено в этой редакции
 
 - **Сеть и Tailscale:** переключение между домашним, Tailscale (100.64.0.0/10) и публичным адресами
@@ -20,8 +22,8 @@ HomeMusic — музыкальный сервис на вашем ПК: библ
 **HomeMusic** на основе Tempus, поиск, скачивание, загрузка своих файлов и ИИ-ассистент — **Хаб** (FastAPI + PWA).
 Исходники приложения и инструкция по сборке — [android/README.md](android/README.md); API Хаба — [hub/API.md](hub/API.md).
 
-**Скачать Android-приложение:** [HomeMusic.apk](https://github.com/justman-1/HomeMusic-public/releases/latest/download/HomeMusic.apk)
-(все версии — [Releases](https://github.com/justman-1/HomeMusic-public/releases)). На первом экране пользователь
+**Скачать Android-приложение:** [HomeMusic.apk](https://github.com/Vlaaadkooo/HomeMusic-public-fork/releases/latest/download/HomeMusic.apk)
+(все версии — [Releases](https://github.com/Vlaaadkooo/HomeMusic-public-fork/releases)). На первом экране пользователь
 выбирает свой сервер. Приложение не содержит адресов сервера автора; пересборка для выбора сервера не нужна.
 
 По умолчанию всё работает в вашей локальной сети, без VPS, SSH-туннеля и видеокарты NVIDIA:
@@ -131,7 +133,7 @@ Google, SMTP и облачный ИИ используют интернет, е�
 «Загрузки». Ручное скачивание на телефон показывает прогресс и итог; во время автосинхронизации Android может
 показывать общий статус службы.
 
-- **Готовый APK:** [HomeMusic.apk](https://github.com/justman-1/HomeMusic-public/releases/latest/download/HomeMusic.apk).
+- **Готовый APK:** [HomeMusic.apk](https://github.com/Vlaaadkooo/HomeMusic-public-fork/releases/latest/download/HomeMusic.apk).
   Вход требует аккаунта на выбранном сервере Navidrome; регистрацию и вход через Google предлагает соответствующий Хаб.
 - **Собрать самостоятельно:** установите JDK 21, Android SDK Platform 37 и Build-Tools 36.1.0. В каталоге `android/`
   выполните:
