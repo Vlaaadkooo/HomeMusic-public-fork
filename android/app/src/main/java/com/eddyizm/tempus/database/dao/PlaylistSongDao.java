@@ -15,7 +15,8 @@ public interface PlaylistSongDao {
     @Query("SELECT * FROM playlist_song WHERE playlist_id = :playlistId")
     LiveData<List<PlaylistSong>> getSongsForPlaylist(String playlistId);
 
-    @Query("SELECT * FROM playlist_song WHERE playlist_id = :playlistId")
+    // The rowid order is the order the songs were written in, which is the playlist's own.
+    @Query("SELECT * FROM playlist_song WHERE playlist_id = :playlistId ORDER BY rowid")
     List<PlaylistSong> getSongsForPlaylistSync(String playlistId);
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

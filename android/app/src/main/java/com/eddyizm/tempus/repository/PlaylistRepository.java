@@ -19,11 +19,14 @@ import com.eddyizm.tempus.database.dao.PlaylistDao;
 import com.eddyizm.tempus.database.dao.PinnedPlaylistDao;
 import com.eddyizm.tempus.database.dao.PlaylistSongDao;
 import com.eddyizm.tempus.database.dao.SyncedPlaylistDao;
+import com.eddyizm.tempus.homemusic.HomeOffline;
+import com.eddyizm.tempus.homemusic.HubConfig;
 import com.eddyizm.tempus.model.PinnedPlaylist;
 import com.eddyizm.tempus.model.PlaylistSong;
 import com.eddyizm.tempus.subsonic.base.ApiResponse;
 import com.eddyizm.tempus.subsonic.models.Child;
 import com.eddyizm.tempus.subsonic.models.Playlist;
+import com.eddyizm.tempus.subsonic.models.PlaylistWithSongs;
 import com.eddyizm.tempus.subsonic.models.ResponseStatus;
 import com.eddyizm.tempus.subsonic.models.SubsonicResponse;
 import com.eddyizm.tempus.util.DownloadRepair;
@@ -203,6 +206,12 @@ public class PlaylistRepository {
     public MutableLiveData<List<Child>> getPlaylistSongs(String id, boolean allowCache, Runnable onMissing) {
         MutableLiveData<List<Child>> listLivePlaylistSongs = new MutableLiveData<>();
 
+        // HomeMusic: offline, the kept copy answers at once instead of a request that waits for its timeout
+        if (allowCache && HomeOffline.offlineNow()) {
+            fetchCachedPlaylistSongs(id, listLivePlaylistSongs);
+            return listLivePlaylistSongs;
+        }
+
         App.getSubsonicClientInstance(false)
                 .getPlaylistClient()
                 .getPlaylist(id)
@@ -286,6 +295,22 @@ public class PlaylistRepository {
         }).start();
     }
 
+    /**
+     * HomeMusic: writes the mix playlist of the offline mix, with the songs the server listed, in its order. Runs
+     * in the background like the other cache writes.
+     */
+    public void cachePlaylistForOffline(PlaylistWithSongs playlist) {
+        List<Child> songs = playlist.getEntries() == null ? new ArrayList<>() : new ArrayList<>(playlist.getEntries());
+        cachePlaylistSongs(playlist, songs);
+    }
+
+    /** HomeMusic: the song ids the cache holds for the playlist, in its order. Blocking: call off the main thread. */
+    public List<String> cachedSongIds(String playlistId) {
+        List<String> ids = new ArrayList<>();
+        for (PlaylistSong song : playlistSongDao.getSongsForPlaylistSync(playlistId)) ids.add(song.getId());
+        return ids;
+    }
+
     private void fetchCachedPlaylistSongs(String playlistId, MutableLiveData<List<Child>> liveData) {
         new Thread(() -> {
             List<PlaylistSong> cached = playlistSongDao.getSongsForPlaylistSync(playlistId);
@@ -303,6 +328,8 @@ public class PlaylistRepository {
                     child.setArtistId(ps.getArtistId());
                     songs.add(child);
                 }
+                // HomeMusic: only the songs on the phone can play; the rest of the cached list is left out
+                if (HubConfig.isEnabled()) songs = HomeOffline.songs(songs);
                 liveData.postValue(songs);
             }
         }).start();

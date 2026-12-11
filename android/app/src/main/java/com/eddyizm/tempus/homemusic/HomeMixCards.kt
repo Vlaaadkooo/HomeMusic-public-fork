@@ -12,12 +12,14 @@ import androidx.media3.common.util.UnstableApi
 import com.eddyizm.tempus.App
 import com.eddyizm.tempus.R
 import com.eddyizm.tempus.subsonic.models.Playlist
+import com.eddyizm.tempus.subsonic.utils.CacheUtil
 import com.eddyizm.tempus.ui.activity.MainActivity
 import com.eddyizm.tempus.util.Constants
 
 /**
  * Главная: «Моя волна» (starts the user's own wave in the app's player, [HubWave]) and «Микс дня» (the user's
  * Navidrome playlist «Микс дня», its id from `GET /api/mixes/today`; ▶ plays the mix with its catalog tracks too).
+ * Offline the card shows the mix the phone keeps ([MixOffline.localMix]) and opens it without the network.
  */
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 object HomeMixCards {
@@ -31,28 +33,58 @@ object HomeMixCards {
         root.findViewById<View>(R.id.homemusic_wave_card).setOnClickListener {
             (fragment.activity as? MainActivity)?.let { HubWave.start(it, null, null, WaveOrigin.HOME_CARD) }
         }
-        root.findViewById<View>(R.id.homemusic_mix_card).setOnClickListener { openMix(fragment, root.tag as? HubMixToday) }
-        root.findViewById<View>(R.id.homemusic_mix_play).setOnClickListener { playMix(fragment, (root.tag as? HubMixToday)?.mix) }
-        show(root, null)
+        root.findViewById<View>(R.id.homemusic_mix_card).setOnClickListener { openMix(fragment, root) }
+        root.findViewById<View>(R.id.homemusic_mix_play).setOnClickListener { playMix(fragment, root) }
+        show(root, null, null)
         return root
     }
 
-    /** Asks the Hub for today's mix (on every return to Главная: it is replaced each morning). */
+    /**
+     * Asks the Hub for today's mix (on every return to Главная: it is replaced each morning). Offline the Hub is not
+     * asked: the card takes the mix the phone keeps. The tag is a [HubMixToday] online, a [MixOffline.LocalMix] offline.
+     */
     @JvmStatic
     fun refresh(fragment: Fragment, root: View?) {
         root ?: return
+        val context = root.context.applicationContext
+        if (shouldOpenLocally(CacheUtil.isConnected(), HomeServerStatus.isEffectiveOffline())) {
+            HomeMusic.io.execute {
+                val local = runCatching { MixOffline.localMix(context) }.onFailure { Log.w(TAG, "local mix: ${it.message}") }.getOrNull()
+                HomeMusic.main.post {
+                    if (fragment.view == null) return@post
+                    root.tag = local
+                    show(root, null, local)
+                }
+            }
+            return
+        }
         HomeMusic.io.execute {
             val today = runCatching { HubClient.mixToday() }.onFailure { Log.w(TAG, "mix: ${it.message}") }.getOrNull()
+            // the phone learns the mix's playlist now, so a download of it by hand is the mix's (see MixOffline.adoptPlaylist)
+            today?.mix?.let { runCatching { MixOffline.rememberToday(it) } }
             HomeMusic.main.post {
                 if (fragment.view == null || today == null) return@post
                 root.tag = today
-                show(root, today)
+                show(root, today, null)
             }
         }
     }
 
-    private fun show(root: View, today: HubMixToday?) {
+    /**
+     * Offline (no network, or the music server not answering or chosen offline) the mix opens from the phone: the
+     * request to the server would only wait for its timeout, and the Hub's pages cannot be shown either.
+     */
+    @JvmStatic
+    internal fun shouldOpenLocally(connected: Boolean, serverOffline: Boolean): Boolean = !connected || serverOffline
+
+    private fun show(root: View, today: HubMixToday?, local: MixOffline.LocalMix?) {
         val res = root.resources
+        if (today == null && local != null) {
+            root.findViewById<TextView>(R.id.homemusic_mix_title).text = local.playlist.name ?: res.getString(R.string.homemusic_mix_title)
+            root.findViewById<TextView>(R.id.homemusic_mix_subtitle).text = res.getString(R.string.homemusic_mix_on_phone, local.songs.size, local.total)
+            root.findViewById<View>(R.id.homemusic_mix_play).visibility = if (local.songs.isEmpty()) View.GONE else View.VISIBLE
+            return
+        }
         val mix = today?.mix
         root.findViewById<TextView>(R.id.homemusic_mix_title).text = mix?.title?.takeIf { it.isNotBlank() } ?: res.getString(R.string.homemusic_mix_title)
         root.findViewById<TextView>(R.id.homemusic_mix_subtitle).text = subtitle(root, today)
@@ -74,9 +106,14 @@ object HomeMixCards {
         }
     }
 
-    /** The Navidrome playlist «Микс дня»; no mix yet — the Hub's pages (picking artists, the build under way). */
-    private fun openMix(fragment: Fragment, today: HubMixToday?) {
+    /** Offline: the mix the phone keeps, on its own page. Online: the Navidrome playlist «Микс дня», or the Hub's pages. */
+    private fun openMix(fragment: Fragment, root: View) {
         val activity = fragment.activity as? MainActivity ?: return
+        if (shouldOpenLocally(CacheUtil.isConnected(), HomeServerStatus.isEffectiveOffline())) {
+            openLocalMix(fragment, activity)
+            return
+        }
+        val today = root.tag as? HubMixToday
         val mix = today?.mix
         val playlistId = mix?.ndPlaylistId
         if (mix == null || playlistId.isNullOrBlank()) {
@@ -103,9 +140,41 @@ object HomeMixCards {
         }
     }
 
-    /** ▶: the whole mix in the app's player, catalog tracks not downloaded yet included (`context mix:<id>`). */
-    private fun playMix(fragment: Fragment, mix: HubMix?) {
+    /** The kept mix on the playlist page; its songs are the ones on the phone, the page reads them from the cache. */
+    private fun openLocalMix(fragment: Fragment, activity: MainActivity) {
+        val context = activity.applicationContext
+        HomeMusic.io.execute {
+            val local = runCatching { MixOffline.localMix(context) }.onFailure { Log.w(TAG, "local mix: ${it.message}") }.getOrNull()
+            HomeMusic.main.post {
+                if (fragment.view == null) return@post
+                if (local == null || local.songs.isEmpty()) {
+                    Toast.makeText(activity, R.string.homemusic_mix_not_on_phone, Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                if (local.songs.size < local.total) {
+                    Toast.makeText(activity, activity.getString(R.string.homemusic_mix_partial_toast, local.songs.size, local.total), Toast.LENGTH_SHORT).show()
+                }
+                val bundle = Bundle().apply { putParcelable(Constants.PLAYLIST_OBJECT, local.playlist) }
+                runCatching { activity.navController.navigate(R.id.action_homeFragment_to_playlistPageFragment, bundle) }
+                    .onFailure { Log.w(TAG, "open the local mix", it) }
+            }
+        }
+    }
+
+    /** ▶: the whole mix in the app's player, catalog tracks not downloaded yet included (`context mix:<id>`); offline, the songs on the phone. */
+    private fun playMix(fragment: Fragment, root: View) {
         val activity = fragment.activity as? MainActivity ?: return
+        val local = root.tag as? MixOffline.LocalMix
+        if (shouldOpenLocally(CacheUtil.isConnected(), HomeServerStatus.isEffectiveOffline())) {
+            val songs = local?.songs.orEmpty()
+            if (local == null || songs.isEmpty()) {
+                Toast.makeText(activity, R.string.homemusic_play_failed, Toast.LENGTH_SHORT).show()
+                return
+            }
+            HubPlayer.playQueue(activity, songs.map { HubTracks.Item().apply { songId = it.id; context = mixContext(local.mixId) } }, 0, "mix_card")
+            return
+        }
+        val mix = (root.tag as? HubMixToday)?.mix
         val tracks = mix?.tracks.orEmpty()
         if (tracks.isEmpty()) {
             Toast.makeText(activity, R.string.homemusic_play_failed, Toast.LENGTH_SHORT).show()
@@ -113,4 +182,6 @@ object HomeMixCards {
         }
         HubPlayer.playQueue(activity, tracks.map { it.item("mix:${mix!!.id}") }, 0, "mix_card")
     }
+
+    private fun mixContext(id: Long) = "mix:$id"
 }

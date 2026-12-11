@@ -1,6 +1,8 @@
 package com.eddyizm.tempus.ui.fragment;
 
 import android.content.ComponentName;
+import com.eddyizm.tempus.homemusic.HomeOffline;
+import com.eddyizm.tempus.homemusic.MixOffline;
 import com.eddyizm.tempus.homemusic.HubSmart;
 import com.eddyizm.tempus.homemusic.NativeContexts;
 import android.content.Context;
@@ -201,6 +203,11 @@ public class PlaylistPageFragment extends Fragment implements ClickCallback {
                     if (songs == null) return;
                     live.removeObserver(this);
                     downloadAllWaiting = false;
+                    // HomeMusic: a manual download of the mix playlist makes its order the one the phone keeps
+                    Playlist playlist = playlistPageViewModel.getPlaylist();
+                    if (playlist != null) {
+                        MixOffline.adoptPlaylist(playlist.getId(), playlist.getName(), songs.stream().map(Child::getId).collect(Collectors.toList()));
+                    }
                     downloadMissing(songs);
                 }
             });
@@ -284,6 +291,9 @@ public class PlaylistPageFragment extends Fragment implements ClickCallback {
     // The list is posted more than once per open, the same tracks in the same order do not earn a second pass.
     private void syncIfChanged(List<Child> songs) {
         if (songs == null) return;
+        // HomeMusic: the kept mix is brought by its own run, which retries what failed; opening it downloads nothing
+        Playlist current = playlistPageViewModel.getPlaylist();
+        if (current != null && MixOffline.isMixPlaylist(current.getId())) return;
         List<String> ids = songs.stream().map(Child::getId).collect(Collectors.toList());
         if (ids.equals(lastSyncedIds)) return;
         lastSyncedIds = ids;
@@ -292,6 +302,8 @@ public class PlaylistPageFragment extends Fragment implements ClickCallback {
 
     private void downloadMissing(List<Child> songs) {
         if (songs == null || bind == null) return;
+        // HomeMusic: no new downloads while offline, they would only wait for the network
+        if (HomeOffline.offlineNow()) return;
 
         lastSyncedIds = songs.stream().map(Child::getId).collect(Collectors.toList());
         Playlist playlist = playlistPageViewModel.getPlaylist();

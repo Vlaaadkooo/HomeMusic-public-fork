@@ -5,12 +5,15 @@ import android.widget.Toast
 import androidx.media3.common.util.UnstableApi
 import com.eddyizm.tempus.App
 import com.eddyizm.tempus.R
+import com.eddyizm.tempus.repository.DownloadRepository
 import com.eddyizm.tempus.service.MediaManager
 import com.eddyizm.tempus.subsonic.models.Child
 import com.eddyizm.tempus.ui.activity.MainActivity
+import com.eddyizm.tempus.util.DownloadUtil
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 /**
@@ -66,22 +69,45 @@ object HubPlayer {
                     HubTracks.ID_PREFIX + item.ref, item.songId)
             }
         }
-        val browsing = App.getSubsonicClientInstance(false).getBrowsingClient()
+        val browsing by lazy { App.getSubsonicClientInstance(false).getBrowsingClient() }
+        return resolveWith(items, HomeOffline.offlineNow(), ::onPhone) { id ->
+            fetcher.submit(Callable {
+                runCatching { browsing.getSong(id).execute().body()?.subsonicResponse?.song }
+                    .onFailure { Log.w(TAG, "getSong($id)", it) }
+                    .getOrNull()
+            })
+        }
+    }
+
+    /** The song on the phone with [id] (its file plays from there), null when it is not downloaded. */
+    private fun onPhone(id: String): Child? {
+        val tracker = DownloadUtil.getDownloadTracker(App.getContext())
+        return if (tracker.isDownloaded(id)) DownloadRepository().getDownload(id) else null
+    }
+
+    /**
+     * The queue entries of [items], in order. A song on the phone is taken from there first, with no request to
+     * Navidrome; [fetch] asks Navidrome for the rest. Offline no request goes out: a song that is not on the phone is
+     * left out (a catalog track could only stream from the Hub, which is not reached). A library song that Navidrome
+     * does not give streams from the Hub when it has a catalog ref.
+     */
+    internal fun resolveWith(
+        items: List<HubTracks.Item>,
+        offline: Boolean,
+        onPhone: (String) -> Child?,
+        fetch: (String) -> Future<Child?>,
+    ): List<Child?> {
         val futures = items.map { item ->
             val id = item.songId?.takeIf { it.isNotBlank() }
-            if (id == null) {
-                CompletableFuture.completedFuture(HubTracks.child(item))
-            } else {
-                fetcher.submit(Callable {
-                    runCatching { browsing.getSong(id).execute().body()?.subsonicResponse?.song }
-                        .onFailure { Log.w(TAG, "getSong($id)", it) }
-                        .getOrNull()
-                })
+            when {
+                offline -> CompletableFuture.completedFuture(id?.let(onPhone))
+                id == null -> CompletableFuture.completedFuture(HubTracks.child(item))
+                else -> onPhone(id)?.let { CompletableFuture.completedFuture<Child?>(it) } ?: fetch(id)
             }
         }
         return futures.mapIndexed { i, f ->
             runCatching { f.get(30, TimeUnit.SECONDS) }.getOrNull()
-                ?: items[i].takeIf { it.songId != null }?.let(HubTracks::child)
+                ?: items[i].takeIf { it.songId != null && !offline }?.let(HubTracks::child)
         }
     }
 

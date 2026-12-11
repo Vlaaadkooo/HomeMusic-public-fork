@@ -38,6 +38,7 @@ object HubEvents {
     @JvmStatic
     @Synchronized
     fun start(context: Context) {
+        if (HomeServerStatus.isForcedOffline()) return
         appContext = context.applicationContext
         if (running) return
         running = true

@@ -196,6 +196,8 @@ object HubPlays {
     }
 
     private fun flush() {
+        // The events stay in the store until the forced offline mode ends and a flush runs again.
+        if (HomeServerStatus.isForcedOffline()) return
         val delay = try {
             sender.flush()
         } catch (e: Exception) {
