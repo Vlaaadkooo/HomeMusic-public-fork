@@ -29,8 +29,9 @@ public class SystemClient {
         Call<ApiResponse> pingCall = systemService.ping(subsonic.getParams());
         // Keyed to the address this client points at, since a probe runs on its own client while
         // the in use address is still the public one.
-        boolean pingingLocalAddress = ConnectionUtil.isUnderAddress(
-                subsonic.getUrl(), Preferences.getLocalAddress());
+        // An alternate address (LAN or Tailscale) gets the short timeout, the public one the longer.
+        boolean pingingLocalAddress = Preferences.getAlternateServerAddresses().stream()
+                .anyMatch(address -> ConnectionUtil.isUnderAddress(subsonic.getUrl(), address));
 
         if (pingingLocalAddress) {
             pingCall.timeout()

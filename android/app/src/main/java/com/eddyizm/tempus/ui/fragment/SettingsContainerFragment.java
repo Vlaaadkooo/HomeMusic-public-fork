@@ -154,6 +154,12 @@ public class SettingsContainerFragment extends PreferenceFragmentCompat {
     }
 
     @Override
+    public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+        super.onViewCreated(view, savedInstanceState);
+        com.eddyizm.tempus.homemusic.HubSettings.observe(this);
+    }
+
+    @Override
     public void onStart() {
         super.onStart();
         activity.setBottomNavigationBarVisibility(false);
@@ -171,6 +177,7 @@ public class SettingsContainerFragment extends PreferenceFragmentCompat {
         setMusicLibrary();
         setVersion();
         setNetorkPingTimeoutBase();
+        com.eddyizm.tempus.homemusic.HubSettings.refresh(this);
 
         actionPermission();
         actionTheme();
@@ -181,12 +188,14 @@ public class SettingsContainerFragment extends PreferenceFragmentCompat {
         actionSyncStarredArtists();
         actionChangeStreamingCacheStorage();
         actionChangeDownloadStorage();
-        actionSetSongPreloadBuffer();
+        // HomeMusic hides this row (the player buffers the playing track whole), so there is no summary to set
+        if (!com.eddyizm.tempus.homemusic.HubConfig.isEnabled()) {
+            actionSetSongPreloadBuffer();
+        }
         actionSetDownloadDirectory();
         actionDeleteDownloadStorage();
         actionKeepScreenOn();
         actionAutoDownloadLyrics();
-        actionMiniPlayerHeart();
 
         bindMediaService();
         actionBuiltinEqualizer();
@@ -828,21 +837,6 @@ public class SettingsContainerFragment extends PreferenceFragmentCompat {
         findPreference("delete_download_storage").setOnPreferenceClickListener(preference -> {
             DeleteDownloadStorageDialog dialog = new DeleteDownloadStorageDialog();
             dialog.show(activity.getSupportFragmentManager(), null);
-            return true;
-        });
-    }
-
-    private void actionMiniPlayerHeart() {
-        SwitchPreference preference = findPreference("mini_shuffle_button_visibility");
-        if (preference == null) {
-            return;
-        }
-
-        preference.setChecked(Preferences.showShuffleInsteadOfHeart());
-        preference.setOnPreferenceChangeListener((pref, newValue) -> {
-            if (newValue instanceof Boolean) {
-                Preferences.setShuffleInsteadOfHeart((Boolean) newValue);
-            }
             return true;
         });
     }

@@ -70,8 +70,8 @@ public class SystemRepository {
         return ping(App.getSubsonicClientInstance(false));
     }
 
-    public MutableLiveData<SubsonicResponse> pingLocalAddress() {
-        return ping(App.getSubsonicClientInstance(Preferences.getLocalAddress()));
+    public MutableLiveData<SubsonicResponse> pingAddress(String address) {
+        return ping(App.getSubsonicClientInstance(address));
     }
 
     private MutableLiveData<SubsonicResponse> ping(Subsonic client) {

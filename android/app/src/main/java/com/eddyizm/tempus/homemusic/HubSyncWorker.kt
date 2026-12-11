@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit
 /** Background poll of the Hub (every 15 minutes, the WorkManager minimum) for finished downloads; sends waiting listening events. */
 class HubSyncWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
+        if (HomeServerStatus.isForcedOffline()) return Result.success()
         try {
             HubNotifier.check(applicationContext)
         } catch (e: Exception) {

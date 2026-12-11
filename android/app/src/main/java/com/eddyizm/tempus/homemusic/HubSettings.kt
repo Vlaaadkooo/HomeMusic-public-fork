@@ -15,6 +15,9 @@ import com.eddyizm.tempus.util.Flavors
 import com.eddyizm.tempus.util.Preferences
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.text.DateFormat
+import java.util.Date
+import java.util.concurrent.TimeUnit
 
 /**
  * The «HomeMusic» block of the settings screen: Hub addresses, Google, the admin page, the update check and
@@ -41,13 +44,15 @@ object HubSettings {
         }
 
         fragment.findPreference<EditTextPreference>(HubConfig.PREF_HUB_URL)?.let { pref ->
-            setUp(pref, BuildConfig.HUB_URL) { HubConfig.remoteUrl() }
+            setUp(fragment, pref, BuildConfig.HUB_URL, home = false)
         }
         fragment.findPreference<EditTextPreference>(HubConfig.PREF_HUB_LOCAL_URL)?.let { pref ->
-            setUp(pref, BuildConfig.HUB_LOCAL_URL) {
-                HubConfig.localUrl() ?: fragment.getString(R.string.homemusic_settings_local_none)
-            }
+            setUp(fragment, pref, BuildConfig.HUB_LOCAL_URL, home = true)
         }
+        fragment.findPreference<EditTextPreference>(Preferences.TAILSCALE_ADDRESS)?.let { pref ->
+            bindTailscale(fragment, pref)
+        }
+        fragment.findPreference<Preference>(HubConfig.PREF_OFFLINE)?.let { bindOffline(fragment, it) }
         fragment.findPreference<Preference>(HubConfig.PREF_GOOGLE)?.let { bindGoogle(fragment, it) }
         fragment.findPreference<Preference>(HubConfig.PREF_ADMIN)?.let { bindAdmin(fragment, it) }
         fragment.findPreference<Preference>(HubConfig.PREF_CHECK_UPDATE)?.let { pref ->
@@ -62,23 +67,151 @@ object HubSettings {
         bindTraffic(fragment)
     }
 
-    /** «Микс дня на телефон» (what it holds) and the mobile traffic counter of the player. */
-    private fun bindTraffic(fragment: PreferenceFragmentCompat) {
-        fragment.findPreference<Preference>(MixOffline.PREF_ENABLED)?.let { pref ->
-            pref.setOnPreferenceChangeListener { _, _ ->
-                // the preference is written after this returns: schedule once it is
-                HomeMusic.main.post { MixOffline.schedule(fragment.requireContext().applicationContext) }
-                true
+    /** The rows that change while the screen is open: re-read on every return, and when a mix run starts or ends. */
+    @JvmStatic
+    fun refresh(fragment: PreferenceFragmentCompat) {
+        if (!HubConfig.isEnabled()) return
+        renderOffline(fragment)
+        renderMix(fragment)
+        refreshAddresses(fragment)
+    }
+
+    /** Keeps the mix rows current while a run is queued, starts or ends. Called once the screen's view exists. */
+    @JvmStatic
+    fun observe(fragment: PreferenceFragmentCompat) {
+        if (!HubConfig.isEnabled()) return
+        MixOffline.observeRuns(fragment.requireContext().applicationContext, fragment.viewLifecycleOwner) { renderMix(fragment) }
+    }
+
+    /** «Оффлайн-режим»: its state and the time left; a tap ends it, or starts it for 1, 2 or 3 hours. */
+    private fun bindOffline(fragment: PreferenceFragmentCompat, pref: Preference) {
+        pref.setOnPreferenceClickListener {
+            val activity = fragment.activity as? MainActivity ?: return@setOnPreferenceClickListener true
+            val builder = MaterialAlertDialogBuilder(fragment.requireContext()).setNegativeButton(android.R.string.cancel, null)
+            if (HomeServerStatus.isForcedOffline()) {
+                builder.setTitle(R.string.homemusic_settings_offline)
+                    .setMessage(pref.summary)
+                    .setPositiveButton(R.string.homemusic_settings_offline_turn_off) { _, _ ->
+                        HomeServerStatus.retryNow(activity)
+                        renderOffline(fragment)
+                    }
+            } else {
+                val hours = longArrayOf(1, 2, 3)
+                val labels: Array<CharSequence> = arrayOf(
+                    fragment.getString(R.string.homemusic_offline_1h),
+                    fragment.getString(R.string.homemusic_offline_2h),
+                    fragment.getString(R.string.homemusic_offline_3h),
+                )
+                builder.setTitle(R.string.homemusic_settings_offline_choose)
+                    .setItems(labels) { _, which ->
+                        HomeServerStatus.enableForcedOffline(activity, TimeUnit.HOURS.toMillis(hours[which]))
+                        renderOffline(fragment)
+                    }
             }
-            HomeMusic.io.execute {
-                val (count, bytes) = runCatching { MixOffline.held() }.getOrDefault(0 to 0L)
+            builder.show()
+            true
+        }
+    }
+
+    private fun renderOffline(fragment: PreferenceFragmentCompat) {
+        val pref = fragment.findPreference<Preference>(HubConfig.PREF_OFFLINE) ?: return
+        if (!fragment.isAdded) return
+        pref.summary = if (HomeServerStatus.isForcedOffline()) {
+            val until = Preferences.getForcedOfflineUntil()
+            val left = ForcedOffline.minutesLeft(until, System.currentTimeMillis())
+            fragment.getString(R.string.homemusic_settings_offline_on,
+                DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(until)), left)
+        } else {
+            fragment.getString(R.string.homemusic_settings_offline_off)
+        }
+    }
+
+    /** «Микс дня на телефон» (what it holds, and whether a run goes on), its refresh and its removal. */
+    private fun bindMix(fragment: PreferenceFragmentCompat) {
+        fragment.findPreference<Preference>(MixOffline.PREF_ENABLED)?.setOnPreferenceChangeListener { _, value ->
+            val context = fragment.requireContext().applicationContext
+            if (value == false) {
+                // the job goes at once, so no run starts while the songs are taken off
+                MixOffline.cancel(context)
+                HomeMusic.io.execute {
+                    runCatching { MixOffline.clearOnPhone(context, rememberRemoved = false) }
+                        .onFailure { Log.w(TAG, "Cannot take the mix off the phone", it) }
+                    HomeMusic.main.post { renderMix(fragment) }
+                }
+            } else {
+                // the preference is written after this returns: schedule once it is
                 HomeMusic.main.post {
-                    if (!fragment.isAdded || count == 0) return@post
-                    pref.summary = fragment.getString(R.string.homemusic_settings_mix_offline_summary) + "\n" +
-                        fragment.getString(R.string.homemusic_settings_mix_offline_held, count, HomeTrafficFormat.size(fragment.requireContext(), bytes))
+                    MixOffline.schedule(context)
+                    renderMix(fragment)
                 }
             }
+            true
         }
+        fragment.findPreference<Preference>(HubConfig.PREF_MIX_REFRESH)?.setOnPreferenceClickListener {
+            val context = fragment.requireContext().applicationContext
+            if (MixOffline.enabled()) {
+                MixOffline.refreshNow(context)
+                Toast.makeText(context, R.string.homemusic_settings_mix_refresh_queued, Toast.LENGTH_LONG).show()
+            }
+            renderMix(fragment)
+            true
+        }
+        fragment.findPreference<Preference>(HubConfig.PREF_MIX_CLEAR)?.setOnPreferenceClickListener {
+            val context = fragment.requireContext().applicationContext
+            MaterialAlertDialogBuilder(fragment.requireContext())
+                .setTitle(R.string.homemusic_settings_mix_clear)
+                .setMessage(R.string.homemusic_settings_mix_clear_message)
+                .setPositiveButton(R.string.homemusic_settings_mix_clear_ok) { _, _ ->
+                    HomeMusic.io.execute {
+                        runCatching { MixOffline.clearOnPhone(context, rememberRemoved = true) }
+                            .onFailure { Log.w(TAG, "Cannot take the mix off the phone", it) }
+                        HomeMusic.main.post { renderMix(fragment) }
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            true
+        }
+    }
+
+    private fun renderMix(fragment: PreferenceFragmentCompat) {
+        val mix = fragment.findPreference<Preference>(MixOffline.PREF_ENABLED) ?: return
+        if (!fragment.isAdded) return
+        val context = fragment.requireContext().applicationContext
+        HomeMusic.io.execute {
+            val (count, bytes) = runCatching { MixOffline.held() }.getOrDefault(0 to 0L)
+            val running = runCatching { MixOffline.running(context) }.getOrDefault(false)
+            HomeMusic.main.post {
+                if (!fragment.isAdded) return@post
+                mix.summary = buildString {
+                    append(fragment.getString(R.string.homemusic_settings_mix_offline_summary))
+                    if (count > 0) append("\n").append(fragment.getString(R.string.homemusic_settings_mix_offline_held, count, HomeTrafficFormat.size(context, bytes)))
+                    if (running) append("\n").append(fragment.getString(R.string.homemusic_settings_mix_running))
+                }
+                fragment.findPreference<Preference>(HubConfig.PREF_MIX_CLEAR)?.isEnabled = count > 0 && !running
+                fragment.findPreference<Preference>(HubConfig.PREF_MIX_REFRESH)?.isEnabled = MixOffline.enabled() && !running
+            }
+        }
+    }
+
+    /** The Hub's addresses as they are now: the summaries re-read, and the address in use resolved in the background. */
+    private fun refreshAddresses(fragment: PreferenceFragmentCompat) {
+        if (!fragment.isAdded) return
+        notifyAddresses(fragment)
+        HomeMusic.io.execute {
+            runCatching { HubClient.baseUrl() }
+            HomeMusic.main.post { if (fragment.isAdded) notifyAddresses(fragment) }
+        }
+    }
+
+    /** The summaries are read again when the rows are bound: the list redraws them. */
+    private fun notifyAddresses(fragment: PreferenceFragmentCompat) {
+        fragment.listView?.adapter?.notifyDataSetChanged()
+    }
+
+    /** «Мобильный трафик плеера»: the counter of the player, and the day's and week's traffic. */
+    private fun bindTraffic(fragment: PreferenceFragmentCompat) {
+        bindMix(fragment)
         fragment.findPreference<Preference>(HubConfig.PREF_TRAFFIC_STATS)?.let { pref ->
             fun refresh() {
                 pref.summary = fragment.getString(R.string.homemusic_settings_traffic_hint)
@@ -230,19 +363,60 @@ object HubSettings {
         }
     }
 
-    private fun setUp(pref: EditTextPreference, default: String, effective: () -> String) {
+    private fun setUp(fragment: PreferenceFragmentCompat, pref: EditTextPreference, default: String, home: Boolean) {
         pref.setOnBindEditTextListener { edit ->
             edit.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             edit.setSingleLine()
             if (pref.text == null) edit.setText(default)
             edit.setSelection(edit.text.length)
         }
-        pref.summaryProvider = Preference.SummaryProvider<EditTextPreference> { effective() }
+        // The same value the dialog starts from: what is typed, else the build's default.
+        pref.summaryProvider = Preference.SummaryProvider<EditTextPreference> { addressSummary(it, default, home) }
         pref.setOnPreferenceChangeListener { _, _ ->
             // The address is picked again (home or public) and the Hub tab reloads on next open.
             HubClient.invalidate()
             HubWebHolder.loadedBase = null
+            // the value is written after this returns: the summaries are read again then
+            HomeMusic.main.post { refreshAddresses(fragment) }
             true
         }
+    }
+
+    /**
+     * «Адрес Navidrome по Tailscale»: a 100.64/10 address, tried after the home one and before the public one. Only a
+     * valid address is kept; the Hub is bound to the public address, so nothing here changes that binding.
+     */
+    private fun bindTailscale(fragment: PreferenceFragmentCompat, pref: EditTextPreference) {
+        pref.setOnBindEditTextListener { edit ->
+            edit.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            edit.setSingleLine()
+            edit.setSelection(edit.text.length)
+        }
+        pref.summaryProvider = Preference.SummaryProvider<EditTextPreference> { p ->
+            val typed = p.text?.takeIf { it.isNotBlank() }
+            if (typed == null) p.context.getString(R.string.homemusic_settings_tailscale_none)
+            else LocalServers.tailscale(typed) ?: p.context.getString(R.string.homemusic_settings_tailscale_invalid)
+        }
+        pref.setOnPreferenceChangeListener { _, value ->
+            val typed = (value as? String).orEmpty()
+            if (typed.isNotBlank() && LocalServers.tailscale(typed) == null) {
+                Toast.makeText(fragment.requireContext(), R.string.homemusic_settings_tailscale_invalid, Toast.LENGTH_LONG).show()
+                return@setOnPreferenceChangeListener false
+            }
+            // the value is written after this returns: the address is checked again then
+            HomeMusic.main.post { (fragment.activity as? MainActivity)?.retryServerCheck() }
+            true
+        }
+    }
+
+    private fun addressSummary(pref: EditTextPreference, default: String, home: Boolean): String {
+        val context = pref.context
+        return LocalServers.hubAddressSummary(
+            configured = LocalServers.normalizeHub(pref.text ?: default),
+            inUse = HubClient.lastBaseUrl(),
+            notSet = context.getString(if (home) R.string.homemusic_settings_local_none else R.string.homemusic_settings_remote_none),
+            usedLabel = context.getString(R.string.homemusic_settings_address_in_use),
+            nowLabel = context.getString(R.string.homemusic_settings_address_now),
+        )
     }
 }

@@ -49,6 +49,7 @@ object HubUpdater {
     /** Automatic check, every time the app comes to the foreground. */
     @JvmStatic
     fun checkOnStart(activity: Activity) {
+        if (HomeServerStatus.isForcedOffline()) return
         val running = autoCheckFor?.get()
         if (running != null && !running.isFinishing && !running.isDestroyed) return
         autoCheckFor = WeakReference(activity)

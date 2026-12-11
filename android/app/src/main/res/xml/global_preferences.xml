@@ -18,6 +18,17 @@
             android:dialogMessage="@string/homemusic_settings_hub_local_url_dialog"
             android:singleLine="true" />
 
+        <EditTextPreference
+            android:key="homemusic_music_tailscale"
+            android:title="@string/homemusic_settings_tailscale"
+            android:dialogTitle="@string/homemusic_settings_tailscale"
+            android:dialogMessage="@string/homemusic_settings_tailscale_dialog"
+            android:singleLine="true" />
+
+        <Preference
+            android:key="homemusic_offline_mode"
+            android:title="@string/homemusic_settings_offline" />
+
         <Preference
             android:key="homemusic_google"
             android:title="@string/homemusic_settings_google"
@@ -40,6 +51,14 @@
             android:defaultValue="true"
             android:title="@string/homemusic_settings_mix_offline"
             android:summary="@string/homemusic_settings_mix_offline_summary" />
+
+        <Preference
+            android:key="homemusic_mix_refresh"
+            android:title="@string/homemusic_settings_mix_refresh" />
+
+        <Preference
+            android:key="homemusic_mix_clear"
+            android:title="@string/homemusic_settings_mix_clear" />
 
         <SwitchPreference
             android:key="homemusic_smart_shuffle_in_modes"
