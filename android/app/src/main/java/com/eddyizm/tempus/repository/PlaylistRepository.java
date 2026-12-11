@@ -36,6 +36,7 @@ import com.eddyizm.tempus.util.Preferences;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
 
@@ -254,6 +255,14 @@ public class PlaylistRepository {
         return listLivePlaylistSongs;
     }
 
+    private static boolean sameSongOrder(List<PlaylistSong> cached, List<PlaylistSong> wanted) {
+        if (cached.size() != wanted.size()) return false;
+        for (int i = 0; i < wanted.size(); i++) {
+            if (!wanted.get(i).getId().equals(cached.get(i).getId())) return false;
+        }
+        return true;
+    }
+
     private void cachePlaylistSongs(Playlist playlist, List<Child> songs) {
         new Thread(() -> {
             String playlistId = playlist.getId();
@@ -277,20 +286,22 @@ public class PlaylistRepository {
                 return;
             }
 
-            // Simple check: compare sizes
-            if (cached != null && cached.size() == songs.size()) {
-                // If sizes match, assume no change for now to avoid expensive deep equality check
-                // TODO it would be better to check update/create dates if possible then do actual song id comparison
-                android.util.Log.d("PlaylistRepository", "Songs for playlist " + playlistId + " already cached (size match).");
+            // The primary key keeps one row per track, so a track listed twice is stored once, at its first
+            // position. Build the rows the same way, so the stored order can be compared with the server's.
+            LinkedHashMap<String, PlaylistSong> unique = new LinkedHashMap<>();
+            for (Child child : songs) {
+                unique.putIfAbsent(child.getId(), new PlaylistSong(playlistId, child));
+            }
+            List<PlaylistSong> playlistSongs = new ArrayList<>(unique.values());
+            if (cached != null && sameSongOrder(cached, playlistSongs)) {
+                android.util.Log.d("PlaylistRepository", "Songs for playlist " + playlistId + " already cached (same order).");
                 return;
             }
 
-            List<PlaylistSong> playlistSongs = new ArrayList<>();
-            for (Child child : songs) {
-                playlistSongs.add(new PlaylistSong(playlistId, child));
-            }
-            playlistSongDao.deleteForPlaylist(playlistId);
-            playlistSongDao.insertAll(playlistSongs);
+            AppDatabase.getInstance().runInTransaction(() -> {
+                playlistSongDao.deleteForPlaylist(playlistId);
+                playlistSongDao.insertAll(playlistSongs);
+            });
             android.util.Log.d("PlaylistRepository", "Cached " + playlistSongs.size() + " songs for playlist " + playlistId);
         }).start();
     }
