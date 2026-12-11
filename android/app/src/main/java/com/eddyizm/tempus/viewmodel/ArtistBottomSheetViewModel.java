@@ -122,10 +122,7 @@ public class ArtistBottomSheetViewModel extends AndroidViewModel {
                     Log.d("ArtistSync", "Callback triggered with songs: " + (songs != null ? songs.size() : 0));
                     if (songs != null && !songs.isEmpty()) {
                         Log.d("ArtistSync", "Starting download of " + songs.size() + " songs");
-                        DownloadUtil.getDownloadTracker(context).download(
-                                MappingUtil.mapDownloads(songs),
-                                songs.stream().map(Download::new).collect(Collectors.toList())
-                        );
+                        DownloadUtil.downloadMissing(context, songs, null, null, false, sent -> {});
                         Log.d("ArtistSync", "Download started successfully");
                     } else {
                         Log.d("ArtistSync", "No songs to download");

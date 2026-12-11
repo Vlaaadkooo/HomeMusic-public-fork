@@ -197,10 +197,7 @@ public class ArtistPageViewModel extends AndroidViewModel {
                 @Override
                 public void onSongsCollected(List<Child> songs) {
                     if (songs != null && !songs.isEmpty()) {
-                        DownloadUtil.getDownloadTracker(context).download(
-                                MappingUtil.mapDownloads(songs),
-                                songs.stream().map(Download::new).collect(Collectors.toList())
-                        );
+                        DownloadUtil.downloadMissing(context, songs, null, null, false, sent -> {});
                     }
                 }
             });
