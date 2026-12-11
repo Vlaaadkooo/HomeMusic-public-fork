@@ -91,7 +91,7 @@ public class SongListPageFragment extends Fragment implements ClickCallback {
         initSongListView();
         initSwipeToRefresh();
         if (Constants.MEDIA_STARRED.equals(songListPageViewModel.title)) {
-            HomeLibrary.observeLikedChanges(this, this::pullToRefresh);
+            HomeLibrary.observeLibraryChanges(this, this::pullToRefresh);
         }
 
         return view;

@@ -95,6 +95,7 @@ public class LibraryFragment extends Fragment implements ClickCallback {
         initGenreView();
         initPlaylistView();
         initSwipeToRefresh();
+        HomeLibrary.observeLibraryChanges(this, this::pullToRefresh);
         initMusicFolderChangeListener();
     }
 

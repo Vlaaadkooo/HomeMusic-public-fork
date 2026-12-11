@@ -31,17 +31,17 @@ import retrofit2.Response
 
 /** HomeMusic additions to the Library screen: «Понравившиеся» (row and page cover) and hiding «Папки». */
 object HomeLibrary {
-    private val likedChanges = MutableLiveData(0L)
+    private val libraryRevision = MutableLiveData(0L)
 
-    /** Downloads can finish while the liked page is already open behind the player. */
+    /** The server changed its library (imports, downloads, starred songs): every open library list reloads. */
     internal fun libraryChanged() {
-        HomeMusic.main.post { likedChanges.value = (likedChanges.value ?: 0) + 1 }
+        HomeMusic.main.post { libraryRevision.value = (libraryRevision.value ?: 0) + 1 }
     }
 
     @JvmStatic
-    fun observeLikedChanges(fragment: Fragment, refresh: Runnable) {
-        var previous = likedChanges.value
-        likedChanges.observe(fragment.viewLifecycleOwner) { revision ->
+    fun observeLibraryChanges(fragment: Fragment, refresh: Runnable) {
+        var previous = libraryRevision.value
+        libraryRevision.observe(fragment.viewLifecycleOwner) { revision ->
             if (revision != previous) { previous = revision; refresh.run() }
         }
     }
