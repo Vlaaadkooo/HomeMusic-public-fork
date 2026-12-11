@@ -2,7 +2,10 @@ package com.eddyizm.tempus.ui.fragment;
 
 import android.content.ComponentName;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.LayoutInflater;
+import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.PopupMenu;
@@ -23,10 +26,12 @@ import com.eddyizm.tempus.databinding.FragmentDownloadBinding;
 import com.eddyizm.tempus.interfaces.ClickCallback;
 import com.eddyizm.tempus.model.DownloadStack;
 import com.eddyizm.tempus.navigation.NavigationController;
+import com.eddyizm.tempus.service.DownloadScreenStatus;
 import com.eddyizm.tempus.service.MediaManager;
 import com.eddyizm.tempus.service.MediaService;
 import com.eddyizm.tempus.subsonic.models.Child;
 import com.eddyizm.tempus.ui.activity.MainActivity;
+import com.eddyizm.tempus.ui.adapter.DownloadGrouping;
 import com.eddyizm.tempus.ui.adapter.DownloadHorizontalAdapter;
 import com.eddyizm.tempus.util.Constants;
 import com.eddyizm.tempus.util.ExternalAudioReader;
@@ -48,6 +53,7 @@ import java.util.Objects;
 public class DownloadFragment extends Fragment implements ClickCallback {
     private static final String TAG = "DownloadFragment";
     private static final int REQUEST_CODE_PICK_DIRECTORY = 1002;
+    private static final long PROGRESS_POLL_INTERVAL_MS = 500;
 
     private FragmentDownloadBinding bind;
     private MainActivity activity;
@@ -62,6 +68,17 @@ public class DownloadFragment extends Fragment implements ClickCallback {
     private ListenableFuture<MediaBrowser> mediaBrowserListenableFuture;
 
     private MaterialToolbar materialToolbar;
+    private boolean initialLoadComplete;
+
+    private final Handler progressHandler = new Handler(Looper.getMainLooper());
+    private final Runnable progressPoll = new Runnable() {
+        @Override
+        public void run() {
+            if (bind == null) return;
+            downloadViewModel.refreshScreenStatus();
+            progressHandler.postDelayed(this, PROGRESS_POLL_INTERVAL_MS);
+        }
+    };
 
     @Nullable
     @Override
@@ -72,6 +89,7 @@ public class DownloadFragment extends Fragment implements ClickCallback {
         bind = FragmentDownloadBinding.inflate(inflater, container, false);
         View view = bind.getRoot();
         downloadViewModel = new ViewModelProvider(requireActivity()).get(DownloadViewModel.class);
+        initialLoadComplete = false;
 
         return view;
     }
@@ -91,16 +109,21 @@ public class DownloadFragment extends Fragment implements ClickCallback {
         initializeMediaBrowser();
         activity.toggleBottomNavigationBarVisibilityOnOrientationChange();
         activity.setBottomSheetVisibility(true);
+
+        progressHandler.removeCallbacks(progressPoll);
+        progressPoll.run();
     }
 
     @Override
     public void onStop() {
+        progressHandler.removeCallbacks(progressPoll);
         releaseMediaBrowser();
         super.onStop();
     }
 
     @Override
     public void onDestroyView() {
+        progressHandler.removeCallbacks(progressPoll);
         super.onDestroyView();
         bind = null;
     }
@@ -135,29 +158,34 @@ public class DownloadFragment extends Fragment implements ClickCallback {
         requireActivity().getOnBackPressedDispatcher().addCallback(getViewLifecycleOwner(), downloadBackCallback);
 
         downloadViewModel.getDownloadedTracks(getViewLifecycleOwner()).observe(getViewLifecycleOwner(), songs -> {
-            if (songs != null) {
-                downloadedSongs = songs;
-                if (songs.isEmpty()) {
-                    if (bind != null) {
-                        bind.emptyDownloadLayout.setVisibility(View.VISIBLE);
-                        bind.downloadDownloadedSector.setVisibility(View.GONE);
-                        bind.downloadedGroupByImageView.setVisibility(View.GONE);
-                    }
-                } else {
-                    if (bind != null) {
-                        bind.emptyDownloadLayout.setVisibility(View.GONE);
-                        bind.downloadDownloadedSector.setVisibility(View.VISIBLE);
-                        bind.downloadedGroupByImageView.setVisibility(View.VISIBLE);
-
-                        applyDownloadedView();
-                    }
-                }
-
-                if (bind != null) bind.loadingProgressBar.setVisibility(View.GONE);
+            if (songs == null) {
+                initialLoadComplete = false;
+                renderScreenStatus(downloadViewModel.getScreenStatus().getValue());
+                return;
             }
+
+            downloadedSongs = songs;
+            initialLoadComplete = true;
+
+            if (bind != null) {
+                if (songs.isEmpty()) {
+                    bind.emptyDownloadLayout.setVisibility(View.VISIBLE);
+                    bind.downloadDownloadedSector.setVisibility(View.GONE);
+                    bind.downloadedGroupByImageView.setVisibility(View.GONE);
+                } else {
+                    bind.emptyDownloadLayout.setVisibility(View.GONE);
+                    bind.downloadDownloadedSector.setVisibility(View.VISIBLE);
+                    bind.downloadedGroupByImageView.setVisibility(View.VISIBLE);
+
+                    applyDownloadedView();
+                }
+            }
+
+            renderScreenStatus(downloadViewModel.getScreenStatus().getValue());
         });
 
         downloadViewModel.getViewStack().observe(getViewLifecycleOwner(), stack -> applyDownloadedView());
+        downloadViewModel.getScreenStatus().observe(getViewLifecycleOwner(), status -> renderScreenStatus(status));
 
         setupShuffleButton();
 
@@ -168,6 +196,8 @@ public class DownloadFragment extends Fragment implements ClickCallback {
 
             if (count == -1) {
                 Toast.makeText(requireContext(), R.string.download_refresh_no_directory, Toast.LENGTH_SHORT).show();
+            } else if (count == DownloadViewModel.REFRESH_FAILED) {
+                Toast.makeText(requireContext(), R.string.download_refresh_failed, Toast.LENGTH_SHORT).show();
             } else if (count == 0) {
                 Toast.makeText(requireContext(), R.string.download_refresh_no_changes, Toast.LENGTH_SHORT).show();
             } else {
@@ -182,6 +212,66 @@ public class DownloadFragment extends Fragment implements ClickCallback {
         bind.downloadedGroupByImageView.setOnClickListener(view -> showPopupMenu(view, R.menu.download_popup_menu));
         bind.downloadedGoBackImageView.setOnClickListener(view -> downloadViewModel.popViewStack());
         bind.downloadedRefreshImageView.setOnClickListener(view -> downloadViewModel.refreshExternalDownloads());
+
+        renderScreenStatus(downloadViewModel.getScreenStatus().getValue());
+    }
+
+    /**
+     * One progress area for the initial database load, folder refresh/scanning and track
+     * downloads. It stays hidden whenever nothing is running.
+     */
+    private void renderScreenStatus(@Nullable DownloadScreenStatus status) {
+        if (bind == null) return;
+
+        if (!initialLoadComplete) {
+            bind.downloadProgressSector.setVisibility(View.VISIBLE);
+            bind.downloadProgressBar.setIndeterminate(true);
+            bind.downloadProgressStatus.setText(R.string.download_progress_loading);
+            setRefreshButtonBusy(true);
+            return;
+        }
+
+        boolean active = status != null && status.isActive();
+        boolean refreshing = status != null && status.isRefreshing();
+        setRefreshButtonBusy(refreshing);
+
+        bind.downloadProgressSector.setVisibility(active ? View.VISIBLE : View.GONE);
+        if (!active) return;
+
+        if (status.isDeterminate()) {
+            bind.downloadProgressBar.setIndeterminate(false);
+            bind.downloadProgressBar.setProgress(status.getPercent());
+        } else {
+            bind.downloadProgressBar.setIndeterminate(true);
+        }
+
+        bind.downloadProgressStatus.setText(describeScreenStatus(status));
+    }
+
+    private void setRefreshButtonBusy(boolean busy) {
+        if (bind == null) return;
+        bind.downloadedRefreshImageView.setEnabled(!busy);
+        bind.downloadedRefreshImageView.setAlpha(busy ? 0.4f : 1f);
+    }
+
+    private CharSequence describeScreenStatus(DownloadScreenStatus status) {
+        if (status.isRefreshing()) {
+            return getString(R.string.download_progress_refreshing);
+        }
+        if (status.getTotal() > 0) {
+            if (status.getCurrentTitle() != null) {
+                return getString(
+                        R.string.download_progress_downloading_title,
+                        status.getCurrentTitle(),
+                        status.getCompleted(),
+                        status.getTotal());
+            }
+            return getString(
+                    R.string.download_progress_downloading,
+                    status.getCompleted(),
+                    status.getTotal());
+        }
+        return getString(R.string.download_progress_working);
     }
 
     private void applyDownloadedView() {
@@ -191,30 +281,40 @@ public class DownloadFragment extends Fragment implements ClickCallback {
         }
 
         DownloadStack lastLevel = stack.get(stack.size() - 1);
+        if (lastLevel == null) return;
 
-        switch (lastLevel.getId()) {
-            case Constants.DOWNLOAD_TYPE_TRACK:
-                downloadHorizontalAdapter.setItems(Constants.DOWNLOAD_TYPE_TRACK, lastLevel.getId(), lastLevel.getView(), downloadedSongs);
-                break;
-            case Constants.DOWNLOAD_TYPE_ALBUM:
-                downloadHorizontalAdapter.setItems(Constants.DOWNLOAD_TYPE_TRACK, lastLevel.getId(), lastLevel.getView(), downloadedSongs);
-                break;
-            case Constants.DOWNLOAD_TYPE_ARTIST:
-                downloadHorizontalAdapter.setItems(Constants.DOWNLOAD_TYPE_ALBUM, lastLevel.getId(), lastLevel.getView(), downloadedSongs);
-                break;
-            case Constants.DOWNLOAD_TYPE_GENRE:
-                downloadHorizontalAdapter.setItems(Constants.DOWNLOAD_TYPE_TRACK, lastLevel.getId(), lastLevel.getView(), downloadedSongs);
-                break;
-            case Constants.DOWNLOAD_TYPE_YEAR:
-                downloadHorizontalAdapter.setItems(Constants.DOWNLOAD_TYPE_TRACK, lastLevel.getId(), lastLevel.getView(), downloadedSongs);
-                break;
-            case Constants.DOWNLOAD_TYPE_PLAYLIST:
-                downloadHorizontalAdapter.setItems(Constants.DOWNLOAD_TYPE_TRACK, lastLevel.getId(), lastLevel.getView(), downloadedSongs);
-                break;
-        }
+        downloadHorizontalAdapter.setItems(
+                displayViewFor(lastLevel),
+                lastLevel.getId(),
+                lastLevel.getView(),
+                downloadedSongs);
 
         bind.downloadedGoBackImageView.setVisibility(stack.size() > 1 ? View.VISIBLE : View.GONE);
         downloadBackCallback.setEnabled(true);
+    }
+
+    /**
+     * The stack stores the grouping type plus an optional filter value. With a value the screen
+     * shows tracks, except inside an artist where it shows the artist's albums.
+     */
+    private String displayViewFor(DownloadStack level) {
+        boolean topLevel = level.getView() == null;
+        switch (level.getId()) {
+            case Constants.DOWNLOAD_TYPE_TRACK:
+                return Constants.DOWNLOAD_TYPE_TRACK;
+            case Constants.DOWNLOAD_TYPE_ALBUM:
+                return topLevel ? Constants.DOWNLOAD_TYPE_ALBUM : Constants.DOWNLOAD_TYPE_TRACK;
+            case Constants.DOWNLOAD_TYPE_ARTIST:
+                return topLevel ? Constants.DOWNLOAD_TYPE_ARTIST : Constants.DOWNLOAD_TYPE_ALBUM;
+            case Constants.DOWNLOAD_TYPE_GENRE:
+                return topLevel ? Constants.DOWNLOAD_TYPE_GENRE : Constants.DOWNLOAD_TYPE_TRACK;
+            case Constants.DOWNLOAD_TYPE_YEAR:
+                return topLevel ? Constants.DOWNLOAD_TYPE_YEAR : Constants.DOWNLOAD_TYPE_TRACK;
+            case Constants.DOWNLOAD_TYPE_PLAYLIST:
+                return topLevel ? Constants.DOWNLOAD_TYPE_PLAYLIST : Constants.DOWNLOAD_TYPE_TRACK;
+            default:
+                return Constants.DOWNLOAD_TYPE_TRACK;
+        }
     }
 
     private void setupShuffleButton() {
@@ -232,6 +332,14 @@ public class DownloadFragment extends Fragment implements ClickCallback {
     private void showPopupMenu(View view, int menuResource) {
         PopupMenu popup = new PopupMenu(requireContext(), view);
         popup.getMenuInflater().inflate(menuResource, popup.getMenu());
+
+        int activeMenuId = menuIdForViewType(downloadViewModel.getActiveViewType());
+        for (int index = 0; index < popup.getMenu().size(); index++) {
+            MenuItem item = popup.getMenu().getItem(index);
+            if (item.getItemId() == R.id.menu_download_set_directory) continue;
+            item.setCheckable(true);
+            item.setChecked(item.getItemId() == activeMenuId);
+        }
 
         popup.setOnMenuItemClickListener(menuItem -> {
             if (menuItem.getItemId() == R.id.menu_download_group_by_track) {
@@ -270,9 +378,26 @@ public class DownloadFragment extends Fragment implements ClickCallback {
     }
 
     private boolean setDownloadViewModel(String downloadType) {
-        downloadViewModel.initViewStack(new DownloadStack(downloadType, null));
-        Preferences.setDefaultDownloadViewType(downloadType);
+        downloadViewModel.selectViewType(downloadType);
         return true;
+    }
+
+    private int menuIdForViewType(String viewType) {
+        switch (DownloadGrouping.normalizeView(viewType)) {
+            case Constants.DOWNLOAD_TYPE_ALBUM:
+                return R.id.menu_download_group_by_album;
+            case Constants.DOWNLOAD_TYPE_ARTIST:
+                return R.id.menu_download_group_by_artist;
+            case Constants.DOWNLOAD_TYPE_GENRE:
+                return R.id.menu_download_group_by_genre;
+            case Constants.DOWNLOAD_TYPE_YEAR:
+                return R.id.menu_download_group_by_year;
+            case Constants.DOWNLOAD_TYPE_PLAYLIST:
+                return R.id.menu_download_group_by_playlist;
+            case Constants.DOWNLOAD_TYPE_TRACK:
+            default:
+                return R.id.menu_download_group_by_track;
+        }
     }
 
     private void initializeMediaBrowser() {

@@ -80,6 +80,24 @@ public final class DownloadProgressState {
         }
     }
 
+    /** Tracks registered for the current batch; 0 between batches. */
+    public int getEnqueuedCount() {
+        synchronized (lock) {
+            return enqueuedCount;
+        }
+    }
+
+    /** Tracks of the current batch that succeeded, failed or were skipped. */
+    public int getResolvedCount() {
+        synchronized (lock) {
+            return completedCount + failedCount + skippedCount;
+        }
+    }
+
+    public String getCurrentTrackTitle() {
+        return currentTrackTitle;
+    }
+
     public void setCurrentTrackTitle(String title) {
         this.currentTrackTitle = title;
         synchronized (lock) {

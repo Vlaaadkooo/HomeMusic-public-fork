@@ -56,6 +56,16 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
     // Cache: mediaId → track title, populated lazily in TerminalStateNotificationHelper
     private static final ConcurrentHashMap<String, String> trackTitlesCache = new ConcurrentHashMap<>();
 
+    /** Tracks of the current manual Media3 batch; 0 when no batch is running. */
+    public static int getBatchProgressTotal() {
+        return batchMaxTotal;
+    }
+
+    /** Resolved tracks of the current manual Media3 batch. */
+    public static int getBatchProgressCompleted() {
+        return batchCompletedCount;
+    }
+
     public DownloaderService() {
         super(
                 FOREGROUND_NOTIFICATION_ID,
