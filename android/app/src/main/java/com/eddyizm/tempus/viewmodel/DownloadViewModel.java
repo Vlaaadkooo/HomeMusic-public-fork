@@ -8,23 +8,29 @@ import androidx.annotation.NonNull;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.LiveData;
+import androidx.lifecycle.MediatorLiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.documentfile.provider.DocumentFile;
 import androidx.media3.common.util.UnstableApi;
 
 import com.eddyizm.tempus.model.Download;
+import com.eddyizm.tempus.model.DownloadScreenContent;
 import com.eddyizm.tempus.model.DownloadStack;
 import com.eddyizm.tempus.repository.DownloadRepository;
 import com.eddyizm.tempus.service.DownloadProgressState;
 import com.eddyizm.tempus.service.DownloadScreenStatus;
+import com.eddyizm.tempus.service.DownloaderManager;
 import com.eddyizm.tempus.service.DownloaderService;
 import com.eddyizm.tempus.subsonic.models.Child;
 import com.eddyizm.tempus.ui.adapter.DownloadGrouping;
+import com.eddyizm.tempus.util.DownloadUtil;
 import com.eddyizm.tempus.util.ExternalAudioReader;
 import com.eddyizm.tempus.util.ExternalAudioIndexer;
 import com.eddyizm.tempus.util.Preferences;
 
+import java.io.File;
 import java.util.ArrayList;
+import java.util.Locale;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -45,6 +51,13 @@ public class DownloadViewModel extends AndroidViewModel {
 
     private final MutableLiveData<List<Child>> downloadedTrackSample = new MutableLiveData<>(null);
     private final MutableLiveData<ArrayList<DownloadStack>> viewStack = new MutableLiveData<>(new ArrayList<>());
+    /**
+     * One value the screen paints from. Songs, the stacking level and therefore the filter menu
+     * all feed it, so choosing a grouping repaints at once instead of waiting for the list to
+     * change. The old design had two observers and a snapshot field, and a selection emitted while
+     * that snapshot was not ready was dropped silently.
+     */
+    private final MediatorLiveData<DownloadScreenContent> screenContent = new MediatorLiveData<>();
     private final MutableLiveData<Integer> refreshResult = new MutableLiveData<>();
     private final MutableLiveData<DownloadScreenStatus> screenStatus =
             new MutableLiveData<>(DownloadScreenStatus.idle());
@@ -55,15 +68,28 @@ public class DownloadViewModel extends AndroidViewModel {
 
         downloadRepository = new DownloadRepository();
 
+        screenContent.addSource(downloadedTrackSample, songs -> publishScreenContent());
+        screenContent.addSource(viewStack, stack -> publishScreenContent());
+
         initViewStack(new DownloadStack(
                 DownloadGrouping.normalizeView(Preferences.getDefaultDownloadViewType()),
                 null));
     }
 
-    public LiveData<List<Child>> getDownloadedTracks(LifecycleOwner owner) {
+    /** Starts observing the download table; the screen paints from {@link #getScreenContent()}. */
+    public void startDownloadedTracks(LifecycleOwner owner) {
         downloadRepository.getLiveDownload().observe(owner, downloads -> downloadedTrackSample.postValue(new ArrayList<Child>(downloads)));
         indexExternalFolder();
-        return downloadedTrackSample;
+    }
+
+    /** The list plus the current stack level, republished on every list or filter change. */
+    public LiveData<DownloadScreenContent> getScreenContent() {
+        return screenContent;
+    }
+
+    private void publishScreenContent() {
+        ArrayList<DownloadStack> stack = viewStack.getValue();
+        screenContent.setValue(DownloadScreenContent.of(downloadedTrackSample.getValue(), stack));
     }
 
     private void indexExternalFolder() {
@@ -167,19 +193,17 @@ public class DownloadViewModel extends AndroidViewModel {
         backgroundExecutor.execute(() -> {
             try {
                 String directoryUri = Preferences.getDownloadDirectoryUri();
-                if (directoryUri == null) {
-                    refreshResult.postValue(-1);
-                    return;
+                if (directoryUri != null) {
+                    ExternalAudioIndexer.index(getApplication(), directoryUri);
                 }
-
-                ExternalAudioIndexer.index(getApplication(), directoryUri);
                 List<Download> downloads = downloadRepository.getAllDownloads();
                 if (downloads == null || downloads.isEmpty()) {
-                    refreshResult.postValue(0);
+                    refreshResult.postValue(directoryUri == null ? -1 : 0);
                     return;
                 }
 
                 ArrayList<Download> toRemove = new ArrayList<>();
+                DownloaderManager tracker = DownloadUtil.getDownloadTracker(getApplication());
 
                 for (Download download : downloads) {
                     String uriString = download.getDownloadUri();
@@ -188,7 +212,20 @@ public class DownloadViewModel extends AndroidViewModel {
                     }
 
                     Uri uri = Uri.parse(uriString);
-                    if (uri.getScheme() == null || !uri.getScheme().equalsIgnoreCase("content")) {
+                    String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+                    if (scheme.equals("http") || scheme.equals("https")) {
+                        if (!tracker.isDownloaded(download.getId()) && !tracker.isRequested(download.getId())) {
+                            toRemove.add(download);
+                        }
+                        continue;
+                    }
+                    if (scheme.equals("file")) {
+                        if (uri.getPath() == null || !new File(uri.getPath()).exists()) {
+                            toRemove.add(download);
+                        }
+                        continue;
+                    }
+                    if (!scheme.equals("content")) {
                         continue;
                     }
 
@@ -215,7 +252,7 @@ public class DownloadViewModel extends AndroidViewModel {
                     ExternalAudioReader.refreshCache();
                     refreshResult.postValue(ids.size());
                 } else {
-                    refreshResult.postValue(0);
+                    refreshResult.postValue(directoryUri == null ? -1 : 0);
                 }
             } catch (Exception exception) {
                 Log.w(TAG, "Refreshing downloads failed", exception);

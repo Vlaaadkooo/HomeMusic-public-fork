@@ -64,3 +64,26 @@ data class DownloadStack(
     var id: String,
     var view: String?,
 )
+
+/**
+ * One snapshot of the downloads screen: everything it needs to paint, and the level of the
+ * grouping stack that is on screen. Songs, stack and the grouping menu all publish into the same
+ * value, so a filter change repaints from one trigger instead of relying on a second observer.
+ */
+@Keep
+data class DownloadScreenContent(
+    val songs: List<Child>?,
+    val level: DownloadStack?,
+) {
+    companion object {
+        /**
+         * Snapshot for the screen: the current downloaded list plus the level on top of the
+         * grouping stack. A menu selection changes [level] while the same list is carried along,
+         * so the list is regrouped from the current data instead of a stale snapshot.
+         */
+        @JvmStatic
+        fun of(songs: List<Child>?, stack: List<DownloadStack>?): DownloadScreenContent {
+            return DownloadScreenContent(songs, stack?.lastOrNull())
+        }
+    }
+}

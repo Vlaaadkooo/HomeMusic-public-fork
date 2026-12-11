@@ -1,6 +1,7 @@
 package com.eddyizm.tempus.ui.adapter;
 
 import com.eddyizm.tempus.model.Download;
+import com.eddyizm.tempus.model.DownloadStack;
 import com.eddyizm.tempus.subsonic.models.Child;
 import com.eddyizm.tempus.util.Constants;
 import com.eddyizm.tempus.util.ExternalAudioMatch;
@@ -58,6 +59,43 @@ public final class DownloadGrouping {
         return new Result(grouped, new ArrayList<>(filteredSongs), countGroups(resolvedView, filteredSongs));
     }
 
+    /**
+     * Grouping result for one level of the stack, as the downloads screen shows it. The level is the
+     * single input the screen and the adapter share, so a filter change recomputes from the same
+     * list instead of from a snapshot taken when the screen was first opened.
+     */
+    public static Result computeForLevel(DownloadStack level, List<Child> songs) {
+        if (level == null) {
+            return compute(Constants.DOWNLOAD_TYPE_TRACK, Constants.DOWNLOAD_TYPE_TRACK, null, songs);
+        }
+        return compute(displayView(level), level.getId(), level.getView(), songs);
+    }
+
+    /**
+     * Layout for a stack level. With a filter value the screen shows tracks, except inside an artist
+     * where it shows the artist's albums.
+     */
+    public static String displayView(DownloadStack level) {
+        if (level == null) return Constants.DOWNLOAD_TYPE_TRACK;
+
+        boolean topLevel = level.getView() == null;
+        switch (normalizeView(level.getId())) {
+            case Constants.DOWNLOAD_TYPE_ALBUM:
+                return topLevel ? Constants.DOWNLOAD_TYPE_ALBUM : Constants.DOWNLOAD_TYPE_TRACK;
+            case Constants.DOWNLOAD_TYPE_ARTIST:
+                return topLevel ? Constants.DOWNLOAD_TYPE_ARTIST : Constants.DOWNLOAD_TYPE_ALBUM;
+            case Constants.DOWNLOAD_TYPE_GENRE:
+                return topLevel ? Constants.DOWNLOAD_TYPE_GENRE : Constants.DOWNLOAD_TYPE_TRACK;
+            case Constants.DOWNLOAD_TYPE_YEAR:
+                return topLevel ? Constants.DOWNLOAD_TYPE_YEAR : Constants.DOWNLOAD_TYPE_TRACK;
+            case Constants.DOWNLOAD_TYPE_PLAYLIST:
+                return topLevel ? Constants.DOWNLOAD_TYPE_PLAYLIST : Constants.DOWNLOAD_TYPE_TRACK;
+            case Constants.DOWNLOAD_TYPE_TRACK:
+            default:
+                return Constants.DOWNLOAD_TYPE_TRACK;
+        }
+    }
+
     /** A known grouping type, falling back to tracks for a missing or stale preference. */
     public static String normalizeView(String view) {
         if (view == null) return Constants.DOWNLOAD_TYPE_TRACK;
@@ -109,11 +147,11 @@ public final class DownloadGrouping {
     private static boolean sameTrackMetadata(Child one, Child other) {
         String oneTitle = ExternalAudioMatch.normalize(one.getTitle());
         String oneArtist = ExternalAudioMatch.normalize(one.getArtist());
-        if (oneTitle.isEmpty() || oneArtist.isEmpty()
-                || !oneTitle.equals(ExternalAudioMatch.normalize(other.getTitle()))
-                || !oneArtist.equals(ExternalAudioMatch.normalize(other.getArtist()))) {
+        String otherArtist = ExternalAudioMatch.normalize(other.getArtist());
+        if (oneTitle.isEmpty() || !oneTitle.equals(ExternalAudioMatch.normalize(other.getTitle()))) {
             return false;
         }
+        if (!oneArtist.isEmpty() && !otherArtist.isEmpty() && !oneArtist.equals(otherArtist)) return false;
 
         String oneAlbum = ExternalAudioMatch.normalize(one.getAlbum());
         String otherAlbum = ExternalAudioMatch.normalize(other.getAlbum());
@@ -124,7 +162,7 @@ public final class DownloadGrouping {
         if (oneDuration != null && oneDuration > 0 && otherDuration != null && otherDuration > 0) {
             return Math.abs(oneDuration - otherDuration) <= Math.max(3, (int) (oneDuration * 0.02));
         }
-        return !oneAlbum.isEmpty() && oneAlbum.equals(otherAlbum);
+        return !oneArtist.isEmpty() && oneArtist.equals(otherArtist) && !oneAlbum.isEmpty() && oneAlbum.equals(otherAlbum);
     }
 
     private static boolean isLocalId(String id) {

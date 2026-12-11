@@ -8,6 +8,7 @@ import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.media3.common.util.UnstableApi;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -16,6 +17,7 @@ import com.eddyizm.tempus.databinding.ItemHorizontalDownloadBinding;
 import com.eddyizm.tempus.glide.CustomGlideRequest;
 import com.eddyizm.tempus.interfaces.ClickCallback;
 import com.eddyizm.tempus.model.Download;
+import com.eddyizm.tempus.model.DownloadStack;
 import com.eddyizm.tempus.subsonic.models.Child;
 import com.eddyizm.tempus.util.Constants;
 import com.eddyizm.tempus.util.MusicUtil;
@@ -38,8 +40,6 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
     private final AtomicInteger latestRequest = new AtomicInteger();
 
     private String view;
-    private String filterKey;
-    private String filterValue;
 
     private List<Child> songs;
     private List<Child> shuffling;
@@ -65,6 +65,15 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
 
     @Override
     public void onBindViewHolder(ViewHolder holder, int position) {
+        // Grouping changes reuse the same holders, so every row starts from a clean state.
+        // Otherwise the album/artist line and the divider indent of a previous grouping stay
+        // visible on rows that do not set them.
+        holder.item.divider.setVisibility(View.GONE);
+        holder.item.divider.setPadding(0, 0, 0, 0);
+        holder.item.downloadedItemPreTextView.setText(null);
+        holder.item.itemCoverImageView.setVisibility(View.VISIBLE);
+        holder.item.downloadedItemMoreButton.setVisibility(View.VISIBLE);
+
         switch (view) {
             case Constants.DOWNLOAD_TYPE_TRACK:
                 initTrackLayout(holder, position);
@@ -93,23 +102,20 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
     }
 
     /**
-     * Groups the songs on a background thread; the result is applied on the main thread.
-     * {@code view} is the layout to show and {@code filterKey}/{@code filterValue} the active
-     * filter, which is kept separately so a missing filter value cannot silently change the view.
+     * Groups the songs of one stack level on a background thread; the result is applied on the
+     * main thread. The level is the single input, so the grouping always matches the filter that
+     * is currently selected instead of a view/filter snapshot.
      */
-    public void setItems(String view, String filterKey, String filterValue, List<Child> songs) {
-        String resolvedView = DownloadGrouping.normalizeView(view);
+    public void setItems(@Nullable DownloadStack level, @Nullable List<Child> songs) {
         List<Child> resolvedSongs = songs == null ? Collections.emptyList() : songs;
         int request = latestRequest.incrementAndGet();
 
         GROUPING.execute(() -> {
-            DownloadGrouping.Result result = DownloadGrouping.compute(resolvedView, filterKey, filterValue, resolvedSongs);
+            DownloadGrouping.Result result = DownloadGrouping.computeForLevel(level, resolvedSongs);
             mainHandler.post(() -> {
                 if (request != latestRequest.get()) return;
 
-                this.view = resolvedView;
-                this.filterKey = filterKey;
-                this.filterValue = filterValue;
+                this.view = DownloadGrouping.displayView(level);
                 this.songs = resolvedSongs;
                 this.grouped = result.grouped;
                 this.shuffling = result.shuffling;

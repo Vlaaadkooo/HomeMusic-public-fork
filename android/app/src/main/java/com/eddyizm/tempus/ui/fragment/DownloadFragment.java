@@ -24,6 +24,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import com.eddyizm.tempus.R;
 import com.eddyizm.tempus.databinding.FragmentDownloadBinding;
 import com.eddyizm.tempus.interfaces.ClickCallback;
+import com.eddyizm.tempus.model.DownloadScreenContent;
 import com.eddyizm.tempus.model.DownloadStack;
 import com.eddyizm.tempus.navigation.NavigationController;
 import com.eddyizm.tempus.service.DownloadScreenStatus;
@@ -62,7 +63,6 @@ public class DownloadFragment extends Fragment implements ClickCallback {
     private DownloadViewModel downloadViewModel;
 
     private DownloadHorizontalAdapter downloadHorizontalAdapter;
-    private List<Child> downloadedSongs;
     private OnBackPressedCallback downloadBackCallback;
 
     private ListenableFuture<MediaBrowser> mediaBrowserListenableFuture;
@@ -157,34 +157,11 @@ public class DownloadFragment extends Fragment implements ClickCallback {
         };
         requireActivity().getOnBackPressedDispatcher().addCallback(getViewLifecycleOwner(), downloadBackCallback);
 
-        downloadViewModel.getDownloadedTracks(getViewLifecycleOwner()).observe(getViewLifecycleOwner(), songs -> {
-            if (songs == null) {
-                initialLoadComplete = false;
-                renderScreenStatus(downloadViewModel.getScreenStatus().getValue());
-                return;
-            }
+        // One state for the whole screen: songs and the stack level arrive in the same value, so a
+        // filter change always repaints from the current list and never waits for a second observer.
+        downloadViewModel.startDownloadedTracks(getViewLifecycleOwner());
+        downloadViewModel.getScreenContent().observe(getViewLifecycleOwner(), this::renderScreenContent);
 
-            downloadedSongs = songs;
-            initialLoadComplete = true;
-
-            if (bind != null) {
-                if (songs.isEmpty()) {
-                    bind.emptyDownloadLayout.setVisibility(View.VISIBLE);
-                    bind.downloadDownloadedSector.setVisibility(View.GONE);
-                    bind.downloadedGroupByImageView.setVisibility(View.GONE);
-                } else {
-                    bind.emptyDownloadLayout.setVisibility(View.GONE);
-                    bind.downloadDownloadedSector.setVisibility(View.VISIBLE);
-                    bind.downloadedGroupByImageView.setVisibility(View.VISIBLE);
-
-                    applyDownloadedView();
-                }
-            }
-
-            renderScreenStatus(downloadViewModel.getScreenStatus().getValue());
-        });
-
-        downloadViewModel.getViewStack().observe(getViewLifecycleOwner(), stack -> applyDownloadedView());
         downloadViewModel.getScreenStatus().observe(getViewLifecycleOwner(), status -> renderScreenStatus(status));
 
         setupShuffleButton();
@@ -274,47 +251,53 @@ public class DownloadFragment extends Fragment implements ClickCallback {
         return getString(R.string.download_progress_working);
     }
 
-    private void applyDownloadedView() {
-        List<DownloadStack> stack = downloadViewModel.getViewStack().getValue();
-        if (bind == null || downloadedSongs == null || downloadedSongs.isEmpty() || stack == null || stack.isEmpty()) {
+    /**
+     * Paints the screen from one snapshot. The adapter is always told the current level, including
+     * an empty list, so a grouping chosen in the menu reaches the list without recreating the view.
+     */
+    private void renderScreenContent(@Nullable DownloadScreenContent content) {
+        if (bind == null) return;
+
+        List<Child> songs = content == null ? null : content.getSongs();
+        if (songs == null) {
+            initialLoadComplete = false;
+            renderScreenStatus(downloadViewModel.getScreenStatus().getValue());
             return;
         }
 
-        DownloadStack lastLevel = stack.get(stack.size() - 1);
-        if (lastLevel == null) return;
+        initialLoadComplete = true;
 
-        downloadHorizontalAdapter.setItems(
-                displayViewFor(lastLevel),
-                lastLevel.getId(),
-                lastLevel.getView(),
-                downloadedSongs);
+        if (songs.isEmpty()) {
+            bind.emptyDownloadLayout.setVisibility(View.VISIBLE);
+            bind.downloadDownloadedSector.setVisibility(View.VISIBLE);
+            bind.shuffleDownloadedTextViewClickable.setVisibility(View.GONE);
+            bind.downloadedGroupByImageView.setVisibility(View.GONE);
+            bind.downloadedGoBackImageView.setVisibility(View.GONE);
+            downloadHorizontalAdapter.setItems(null, Collections.emptyList());
+        } else {
+            bind.emptyDownloadLayout.setVisibility(View.GONE);
+            bind.downloadDownloadedSector.setVisibility(View.VISIBLE);
+            bind.shuffleDownloadedTextViewClickable.setVisibility(View.VISIBLE);
+            bind.downloadedGroupByImageView.setVisibility(View.VISIBLE);
 
-        bind.downloadedGoBackImageView.setVisibility(stack.size() > 1 ? View.VISIBLE : View.GONE);
-        downloadBackCallback.setEnabled(true);
+            applyDownloadedView(content);
+        }
+
+        renderScreenStatus(downloadViewModel.getScreenStatus().getValue());
     }
 
-    /**
-     * The stack stores the grouping type plus an optional filter value. With a value the screen
-     * shows tracks, except inside an artist where it shows the artist's albums.
-     */
-    private String displayViewFor(DownloadStack level) {
-        boolean topLevel = level.getView() == null;
-        switch (level.getId()) {
-            case Constants.DOWNLOAD_TYPE_TRACK:
-                return Constants.DOWNLOAD_TYPE_TRACK;
-            case Constants.DOWNLOAD_TYPE_ALBUM:
-                return topLevel ? Constants.DOWNLOAD_TYPE_ALBUM : Constants.DOWNLOAD_TYPE_TRACK;
-            case Constants.DOWNLOAD_TYPE_ARTIST:
-                return topLevel ? Constants.DOWNLOAD_TYPE_ARTIST : Constants.DOWNLOAD_TYPE_ALBUM;
-            case Constants.DOWNLOAD_TYPE_GENRE:
-                return topLevel ? Constants.DOWNLOAD_TYPE_GENRE : Constants.DOWNLOAD_TYPE_TRACK;
-            case Constants.DOWNLOAD_TYPE_YEAR:
-                return topLevel ? Constants.DOWNLOAD_TYPE_YEAR : Constants.DOWNLOAD_TYPE_TRACK;
-            case Constants.DOWNLOAD_TYPE_PLAYLIST:
-                return topLevel ? Constants.DOWNLOAD_TYPE_PLAYLIST : Constants.DOWNLOAD_TYPE_TRACK;
-            default:
-                return Constants.DOWNLOAD_TYPE_TRACK;
+    private void applyDownloadedView(DownloadScreenContent content) {
+        DownloadStack lastLevel = content.getLevel();
+        if (bind == null || lastLevel == null || content.getSongs() == null) {
+            return;
         }
+
+        downloadHorizontalAdapter.setItems(lastLevel, content.getSongs());
+
+        List<DownloadStack> stack = downloadViewModel.getViewStack().getValue();
+        int depth = stack == null ? 1 : stack.size();
+        bind.downloadedGoBackImageView.setVisibility(depth > 1 ? View.VISIBLE : View.GONE);
+        downloadBackCallback.setEnabled(true);
     }
 
     private void setupShuffleButton() {
