@@ -246,8 +246,9 @@ public class ExternalAudioWriter {
                     progress.onSkipped(context);
                     return;
                 } else {
-                    existingFile.delete();
-                    ExternalDownloadMetadataStore.remove(metadataKey);
+                    // This is a user-owned file. Never replace or delete it on a name collision.
+                    progress.onFailed(context);
+                    return;
                 }
             }
 

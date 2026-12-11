@@ -21,6 +21,15 @@ public interface DownloadDao {
     @Query("SELECT * FROM download WHERE id = :id")
     Download getOne(String id);
 
+    @Query("SELECT * FROM download WHERE download_uri = :uri LIMIT 1")
+    Download getByDownloadUri(String uri);
+
+    @Query("UPDATE download SET download_state = 1, download_uri = :uri WHERE id = :id")
+    void markDownloaded(String id, String uri);
+
+    @Query("DELETE FROM download WHERE id = :id AND download_uri = :uri")
+    void deleteByIdAndUri(String id, String uri);
+
     @Query("SELECT COUNT(*) FROM download WHERE download_state = 1")
     int countDownloaded();
 

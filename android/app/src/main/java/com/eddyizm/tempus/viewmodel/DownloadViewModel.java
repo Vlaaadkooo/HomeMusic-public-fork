@@ -16,6 +16,7 @@ import com.eddyizm.tempus.model.DownloadStack;
 import com.eddyizm.tempus.repository.DownloadRepository;
 import com.eddyizm.tempus.subsonic.models.Child;
 import com.eddyizm.tempus.util.ExternalAudioReader;
+import com.eddyizm.tempus.util.ExternalAudioIndexer;
 import com.eddyizm.tempus.util.Preferences;
 
 import java.util.ArrayList;
@@ -30,6 +31,7 @@ public class DownloadViewModel extends AndroidViewModel {
     private final MutableLiveData<List<Child>> downloadedTrackSample = new MutableLiveData<>(null);
     private final MutableLiveData<ArrayList<DownloadStack>> viewStack = new MutableLiveData<>(null);
     private final MutableLiveData<Integer> refreshResult = new MutableLiveData<>();
+    private volatile String indexedExternalUri;
 
     public DownloadViewModel(@NonNull Application application) {
         super(application);
@@ -41,7 +43,20 @@ public class DownloadViewModel extends AndroidViewModel {
 
     public LiveData<List<Child>> getDownloadedTracks(LifecycleOwner owner) {
         downloadRepository.getLiveDownload().observe(owner, downloads -> downloadedTrackSample.postValue(downloads.stream().map(download -> (Child) download).collect(Collectors.toList())));
+        indexExternalFolder();
         return downloadedTrackSample;
+    }
+
+    private void indexExternalFolder() {
+        String directoryUri = Preferences.getDownloadDirectoryUri();
+        if (directoryUri == null) {
+            indexedExternalUri = null;
+            return;
+        }
+        if (directoryUri.equals(indexedExternalUri)) return;
+        indexedExternalUri = directoryUri;
+        new Thread(() -> ExternalAudioIndexer.index(getApplication(), directoryUri),
+                "external-audio-index").start();
     }
 
     public LiveData<ArrayList<DownloadStack>> getViewStack() {
@@ -78,6 +93,7 @@ public class DownloadViewModel extends AndroidViewModel {
                 return;
             }
 
+            ExternalAudioIndexer.index(getApplication(), directoryUri);
             List<Download> downloads = downloadRepository.getAllDownloads();
             if (downloads == null || downloads.isEmpty()) {
                 refreshResult.postValue(0);

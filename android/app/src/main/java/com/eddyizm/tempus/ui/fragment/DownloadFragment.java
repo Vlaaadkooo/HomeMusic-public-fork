@@ -331,6 +331,7 @@ public class DownloadFragment extends Fragment implements ClickCallback {
                 );
                 Preferences.setDownloadDirectoryUri(uri.toString());
                 ExternalAudioReader.refreshCache();
+                downloadViewModel.refreshExternalDownloads();
                 Toast.makeText(requireContext(), "Download directory set", Toast.LENGTH_SHORT).show();
             }
         }

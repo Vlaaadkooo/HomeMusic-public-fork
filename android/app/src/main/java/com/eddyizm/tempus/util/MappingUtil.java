@@ -535,13 +535,13 @@ public class MappingUtil {
     }
 
     private static Uri getUri(Child media) {
-        Uri hub = HubTracks.streamUri(media);
-        if (hub != null) return hub;
-
         String localUri = getDownloadUris().get(media.getId());
         if (localUri != null) {
             return Uri.parse(localUri);
         }
+
+        Uri hub = HubTracks.streamUri(media);
+        if (hub != null) return hub;
 
         // Legacy check for external directory, i think this was broken/buggy
         if (Preferences.getDownloadDirectoryUri() != null) {

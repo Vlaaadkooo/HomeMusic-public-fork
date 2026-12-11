@@ -1,5 +1,6 @@
 package com.eddyizm.tempus.util;
 
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -12,10 +13,8 @@ import com.eddyizm.tempus.App;
 import com.eddyizm.tempus.subsonic.models.Child;
 import com.eddyizm.tempus.subsonic.models.PodcastEpisode;
 
-import java.text.Normalizer;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -25,6 +24,7 @@ import java.util.concurrent.Executors;
 public class ExternalAudioReader {
 
     private static final Map<String, DocumentFile> cache = new ConcurrentHashMap<>();
+    private static final Map<String, Uri> downloadedIds = new ConcurrentHashMap<>();
     private static final Object LOCK = new Object();
     private static final ExecutorService REFRESH_EXECUTOR = Executors.newSingleThreadExecutor();
     private static final MutableLiveData<Long> refreshEvents = new MutableLiveData<>();
@@ -40,10 +40,7 @@ public class ExternalAudioReader {
     }
 
     private static String normalizeForComparison(String name) {
-        String s = sanitizeFileName(name);
-        s = Normalizer.normalize(s, Normalizer.Form.NFKD);
-        s = s.replaceAll("\\p{InCombiningDiacriticalMarks}+", "");
-        return s.toLowerCase(Locale.ROOT);
+        return ExternalAudioMatch.normalize(sanitizeFileName(name));
     }
 
     public static void ensureCache() {
@@ -51,6 +48,7 @@ public class ExternalAudioReader {
         if (uriString == null) {
             synchronized (LOCK) {
                 cache.clear();
+                downloadedIds.clear();
                 cachedDirUri = null;
             }
             ExternalDownloadMetadataStore.clear();
@@ -91,8 +89,12 @@ public class ExternalAudioReader {
 
     public static void refreshCacheAsync() {
         synchronized (LOCK) {
+            String selectedUri = Preferences.getDownloadDirectoryUri();
+            if (!java.util.Objects.equals(cachedDirUri, selectedUri)) {
+                cache.clear();
+                downloadedIds.clear();
+            }
             cachedDirUri = null;
-            cache.clear();
         }
         requestRefresh();
     }
@@ -109,13 +111,24 @@ public class ExternalAudioReader {
 
     private static Uri findUri(String artist, String title, String album) {
         ensureCache();
-        if (cachedDirUri == null) return null;
+        if (cachedDirUri == null && cache.isEmpty()) return null;
 
         DocumentFile file = cache.get(buildKey(artist, title, album));
+        if (file == null) file = cache.get(buildKey(artist, title, null));
+        if (file == null) file = cache.get(buildKey(null, title, null));
         return file != null && file.exists() ? file.getUri() : null;
     }
 
     public static Uri getUri(Child media) {
+        if (media != null) {
+            ensureCache();
+            Uri indexedUri = downloadedIds.get(media.getId());
+            if (indexedUri != null) {
+                DocumentFile file = DocumentFile.fromSingleUri(App.getContext(), indexedUri);
+                if (file != null && file.exists()) return indexedUri;
+            }
+        }
+        if (media == null) return null;
         return findUri(media.getArtist(), media.getTitle(), media.getAlbum());
     }
 
@@ -177,6 +190,7 @@ public class ExternalAudioReader {
         if (uriString == null) {
             synchronized (LOCK) {
                 cache.clear();
+                downloadedIds.clear();
                 cachedDirUri = null;
             }
             ExternalDownloadMetadataStore.clear();
@@ -184,46 +198,82 @@ public class ExternalAudioReader {
         }
 
         DocumentFile directory = DocumentFile.fromTreeUri(App.getContext(), Uri.parse(uriString));
-        Map<String, Long> expectedSizes = ExternalDownloadMetadataStore.snapshot();
-        Set<String> verifiedKeys = new HashSet<>();
+        if (directory == null || !directory.canRead()) {
+            return;
+        }
+        Set<String> availableUris = new HashSet<>();
         Map<String, DocumentFile> newEntries = new HashMap<>();
+        Set<String> ambiguousKeys = new HashSet<>();
 
-        if (directory != null && directory.canRead()) {
-            for (DocumentFile file : directory.listFiles()) {
-                if (file == null || file.isDirectory()) continue;
-                String existing = file.getName();
-                if (existing == null) continue;
+        for (DocumentFile file : directory.listFiles()) {
+            if (file == null || file.isDirectory()) continue;
+            String existing = file.getName();
+            if (existing == null) continue;
 
-                String base = existing.replaceFirst("\\.[^\\.]+$", "");
-                String key = normalizeForComparison(base);
-                Long expected = expectedSizes.get(key);
-                long actualLength = file.length();
+            String base = existing.replaceFirst("\\.[^\\.]+$", "");
+            String key = normalizeForComparison(base);
+            addUniqueEntry(newEntries, ambiguousKeys, key, file);
+            availableUris.add(file.getUri().toString());
+            AudioMatchMetadata fileNameMetadata = ExternalAudioMatch.fromFileName(existing);
+            if (fileNameMetadata.getTitle() != null) {
+                addUniqueEntry(newEntries, ambiguousKeys,
+                        buildKey(fileNameMetadata.getArtist(), fileNameMetadata.getTitle(), fileNameMetadata.getAlbum()), file);
+                addUniqueEntry(newEntries, ambiguousKeys,
+                        buildKey(fileNameMetadata.getArtist(), fileNameMetadata.getTitle(), null), file);
+                addUniqueEntry(newEntries, ambiguousKeys,
+                        buildKey(null, fileNameMetadata.getTitle(), null), file);
+            }
 
-                if (expected != null && expected > 0 && actualLength == expected) {
-                    newEntries.put(key, file);
-                    verifiedKeys.add(key);
-                } else {
-                    ExternalDownloadMetadataStore.remove(key);
+            MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+            try {
+                retriever.setDataSource(App.getContext(), file.getUri());
+                String title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
+                String artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
+                String album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM);
+                if (title != null && !title.trim().isEmpty()) {
+                    addUniqueEntry(newEntries, ambiguousKeys, buildKey(artist, title, album), file);
+                    addUniqueEntry(newEntries, ambiguousKeys, buildKey(artist, title, null), file);
+                    addUniqueEntry(newEntries, ambiguousKeys, buildKey(null, title, null), file);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                try {
+                    retriever.release();
+                } catch (Exception ignored) {
                 }
             }
         }
 
-        if (!expectedSizes.isEmpty()) {
-            if (verifiedKeys.isEmpty()) {
-                ExternalDownloadMetadataStore.clear();
-            } else {
-                for (String key : expectedSizes.keySet()) {
-                    if (!verifiedKeys.contains(key)) {
-                        ExternalDownloadMetadataStore.remove(key);
-                    }
+        Map<String, Uri> newDownloadedIds = new HashMap<>();
+        try {
+            for (com.eddyizm.tempus.model.Download download :
+                    new com.eddyizm.tempus.repository.DownloadRepository().getAllDownloads()) {
+                String uri = download.getDownloadUri();
+                if (uri != null && availableUris.contains(uri)) {
+                    newDownloadedIds.put(download.getId(), Uri.parse(uri));
                 }
             }
+        } catch (Exception ignored) {
         }
 
         synchronized (LOCK) {
+            for (String key : ambiguousKeys) newEntries.remove(key);
             cache.clear();
             cache.putAll(newEntries);
+            downloadedIds.clear();
+            downloadedIds.putAll(newDownloadedIds);
             cachedDirUri = uriString;
+        }
+    }
+
+    private static void addUniqueEntry(Map<String, DocumentFile> entries, Set<String> ambiguous, String key, DocumentFile file) {
+        if (key == null || key.isEmpty() || ambiguous.contains(key)) return;
+        DocumentFile current = entries.get(key);
+        if (current == null) {
+            entries.put(key, file);
+        } else if (!current.getUri().equals(file.getUri())) {
+            entries.remove(key);
+            ambiguous.add(key);
         }
     }
 
