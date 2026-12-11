@@ -156,15 +156,18 @@ public class ExternalAudioReader {
 
         String key = buildKey(media.getArtist(), media.getTitle(), media.getAlbum());
         DocumentFile file = cache.get(key);
-        boolean deleted = false;
-        if (file != null && file.exists()) {
-            deleted = file.delete();
-        }
-        if (deleted) {
-            cache.remove(key);
-            ExternalDownloadMetadataStore.remove(key);
-        }
-        return deleted;
+        if (file == null) file = cache.get(buildKey(media.getArtist(), media.getTitle(), null));
+        if (file == null) file = cache.get(buildKey(null, media.getTitle(), null));
+        if (file == null || !file.exists()) return false;
+
+        String fileUri = file.getUri().toString();
+        if (!file.delete()) return false;
+
+        cache.remove(key);
+        ExternalDownloadMetadataStore.remove(key);
+        new com.eddyizm.tempus.repository.DownloadRepository().deleteByDownloadUri(fileUri);
+        refreshCacheAsync();
+        return true;
     }
 
     private static void requestRefresh() {

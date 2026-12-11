@@ -175,6 +175,11 @@ public class DownloadRepository {
         thread.start();
     }
 
+    public void deleteByDownloadUri(String uri) {
+        Thread thread = new Thread(() -> downloadDao.deleteByDownloadUri(uri));
+        thread.start();
+    }
+
     public void delete(List<String> ids) {
         DeleteMultipleThreadSafe delete = new DeleteMultipleThreadSafe(downloadDao, ids);
         Thread thread = new Thread(delete);

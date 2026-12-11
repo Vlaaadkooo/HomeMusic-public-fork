@@ -33,6 +33,9 @@ public interface DownloadDao {
     @Query("DELETE FROM download WHERE id = :id AND download_uri = :uri")
     void deleteByIdAndUri(String id, String uri);
 
+    @Query("DELETE FROM download WHERE download_uri = :uri")
+    void deleteByDownloadUri(String uri);
+
     @Query("DELETE FROM download WHERE download_uri = :uri AND id != :keepId")
     void deleteByDownloadUriExceptId(String uri, String keepId);
 
