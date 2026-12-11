@@ -35,6 +35,7 @@ import com.eddyizm.tempus.databinding.FragmentHomeTabMusicBinding;
 import com.eddyizm.tempus.helper.recyclerview.CustomLinearSnapHelper;
 import com.eddyizm.tempus.helper.recyclerview.DotsIndicatorDecoration;
 import com.eddyizm.tempus.homemusic.HomeAlbumCards;
+import com.eddyizm.tempus.homemusic.HomeLibrary;
 import com.eddyizm.tempus.homemusic.HomeMixCards;
 import com.eddyizm.tempus.homemusic.HubWave;
 import com.eddyizm.tempus.interfaces.ClickCallback;
@@ -163,8 +164,22 @@ public class HomeTabMusicFragment extends Fragment implements ClickCallback {
         initSharesView();
         initHomeReorganizer();
         initMusicFolderChangeListener();
+        HomeLibrary.observeLibraryChanges(this, this::refreshLibrarySections);
 
         reorder();
+    }
+
+    private void refreshLibrarySections() {
+        homeViewModel.refreshDiscoverySongSample(getViewLifecycleOwner());
+        homeViewModel.refreshSimilarSongSample(getViewLifecycleOwner());
+        homeViewModel.refreshRadioArtistSample(getViewLifecycleOwner());
+        homeViewModel.refreshBestOfArtist(getViewLifecycleOwner());
+        homeViewModel.refreshStarredTracks(getViewLifecycleOwner());
+        homeViewModel.refreshStarredAlbums(getViewLifecycleOwner());
+        homeViewModel.refreshStarredArtists(getViewLifecycleOwner());
+        homeViewModel.refreshRecentlyPlayedAlbumList(getViewLifecycleOwner());
+        homeViewModel.refreshMostPlayedAlbums(getViewLifecycleOwner());
+        homeViewModel.refreshMostRecentlyAddedAlbums(getViewLifecycleOwner());
     }
 
     @Override
