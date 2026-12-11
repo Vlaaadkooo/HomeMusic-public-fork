@@ -59,8 +59,8 @@ public class MainViewModel extends AndroidViewModel {
         return systemRepository.ping();
     }
 
-    public LiveData<SubsonicResponse> pingLocalAddress() {
-        return systemRepository.pingLocalAddress();
+    public LiveData<SubsonicResponse> pingAddress(String address) {
+        return systemRepository.pingAddress(address);
     }
 
     public LiveData<List<OpenSubsonicExtension>> getOpenSubsonicExtensions() {

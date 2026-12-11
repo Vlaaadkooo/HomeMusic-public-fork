@@ -55,4 +55,74 @@ class LocalServersTest {
         assertFalse(LocalServers.same(null, null))
         assertFalse(LocalServers.same("bad-a", "bad-b"))
     }
+
+    @Test fun lanAndCleartextHostsAreTold() {
+        assertTrue(LocalServers.isLanAddress("192.168.1.10:8080"))
+        assertTrue(LocalServers.isLanAddress("http://172.16.0.5"))
+        assertTrue(LocalServers.isLanAddress("10.1.2.3"))
+        assertTrue(LocalServers.isLanAddress("music-pc.local"))
+        assertFalse(LocalServers.isLanAddress("172.32.0.1"))
+        // Tailscale is remote for the music account, though it needs no TLS
+        assertFalse(LocalServers.isLanAddress("100.101.102.103:8080"))
+        assertFalse(LocalServers.isLanAddress("203.0.113.10"))
+        assertFalse(LocalServers.isLanAddress("music.example.com"))
+        assertFalse(LocalServers.isLanAddress(null))
+
+        assertTrue(LocalServers.isCleartextHost("192.168.1.10:8080"))
+        assertTrue(LocalServers.isCleartextHost("100.101.102.103:8080"))
+        assertFalse(LocalServers.isCleartextHost("203.0.113.10:8445"))
+        assertFalse(LocalServers.isCleartextHost("music.example.com"))
+    }
+
+    @Test fun hubAddressGetsTheSchemeItsHostNeeds() {
+        assertEquals("http://192.168.1.10:8080", LocalServers.normalizeHub("192.168.1.10:8080"))
+        assertEquals("http://100.101.102.103:8080", LocalServers.normalizeHub(" 100.101.102.103:8080/ "))
+        assertEquals("https://203.0.113.10:8445", LocalServers.normalizeHub("203.0.113.10:8445/"))
+        assertEquals("https://hub.example.com", LocalServers.normalizeHub("hub.example.com/#/search"))
+        assertEquals("http://192.0.2.10:8080", LocalServers.normalizeHub("http://192.0.2.10:8080/#/search"))
+        assertNull(LocalServers.normalizeHub(" "))
+        assertNull(LocalServers.normalizeHub(null))
+    }
+
+    @Test fun aTailscaleNavidromeAddressIsTheCgnatRangeOnly() {
+        assertEquals("http://100.101.102.103:4533", LocalServers.tailscale("100.101.102.103"))
+        assertEquals("http://100.64.0.1:14533", LocalServers.tailscale(" 100.64.0.1:14533/ "))
+        assertEquals("http://100.127.255.254:4533", LocalServers.tailscale("100.127.255.254"))
+        assertNull(LocalServers.tailscale("100.63.0.1"))
+        assertNull(LocalServers.tailscale("100.128.0.1"))
+        assertNull(LocalServers.tailscale("192.168.1.10:4533"))
+        assertNull(LocalServers.tailscale("music.example.com"))
+        assertNull(LocalServers.tailscale(" "))
+        assertNull(LocalServers.tailscale(null))
+        assertTrue(LocalServers.isTailscaleHost("100.100.100.100"))
+        assertFalse(LocalServers.isTailscaleHost("100.200.0.1"))
+    }
+
+    @Test fun theAlternatesAreTheLanThenTailscaleAndNeverThePublicOne() {
+        val server = "https://music.example.com"
+        assertEquals(
+            listOf("http://192.168.1.10:4533", "http://100.101.102.103:4533"),
+            LocalServers.alternates(server, "http://192.168.1.10:4533", "100.101.102.103"),
+        )
+        assertEquals(listOf("http://100.101.102.103:4533"), LocalServers.alternates(server, null, "100.101.102.103"))
+        assertEquals(listOf("http://192.168.1.10:4533"), LocalServers.alternates(server, "http://192.168.1.10:4533", "203.0.113.7"))
+        // an alternate equal to the public address is not one (issue #242): nothing to switch to
+        assertEquals(emptyList<String>(), LocalServers.alternates(server, server, null))
+        assertEquals(emptyList<String>(), LocalServers.alternates(server, null, null))
+        assertEquals(listOf("http://100.101.102.103:4533"), LocalServers.alternates(server, "  ", "100.101.102.103:4533/"))
+    }
+
+    @Test fun aTailscaleAddressDoesNotChangeTheMusicIdentity() {
+        // the Hub is bound to the public address: a Tailscale one is another address of the same server only
+        assertFalse(LocalServers.same("https://music.example.com", "http://100.101.102.103:4533"))
+        assertTrue(LocalServers.isCleartextHost("100.101.102.103:4533"))
+    }
+
+    @Test fun aMusicAccountKeepsTheOtherAddressOfItsServer() {
+        assertEquals("http://192.168.1.10:4533", LocalServers.musicPair("https://music.example.com", listOf("http://192.168.1.10:4533")))
+        assertEquals("http://192.168.1.10:4533", LocalServers.musicPair("https://music.example.com", listOf("192.168.1.10")))
+        assertEquals("https://music.example.com", LocalServers.musicPair("http://192.168.1.10:4533", listOf(null, "https://music.example.com")))
+        assertNull(LocalServers.musicPair("http://192.168.1.10:4533", listOf("http://192.168.1.10:4533", "")))
+        assertNull(LocalServers.musicPair("https://music.example.com", emptyList()))
+    }
 }

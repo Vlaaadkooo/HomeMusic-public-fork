@@ -7,9 +7,15 @@ import android.net.NetworkCapabilities;
 import android.net.NetworkInfo;
 
 import com.eddyizm.tempus.App;
+import com.eddyizm.tempus.homemusic.HomeServerStatus;
+import com.eddyizm.tempus.homemusic.HubConfig;
+import com.eddyizm.tempus.subsonic.utils.CacheUtil;
 
 public class NetworkUtil {
     public static boolean isOffline() {
+        // A VPN such as Tailscale often has no VALIDATED network, so HomeMusic asks the phone and the server instead.
+        if (HubConfig.isEnabled()) return !CacheUtil.isConnected() || HomeServerStatus.isEffectiveOffline();
+
         ConnectivityManager connectivityManager = (ConnectivityManager) App.getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
 
         if (connectivityManager != null) {

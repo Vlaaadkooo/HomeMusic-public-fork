@@ -33,10 +33,8 @@
     <string name="settings_always_on_display">Не гасить экран</string>
     <string name="settings_permissions">Разрешения приложения</string>
     <string name="server_unreachable_dialog_title">Нет связи с сервером</string>
-    <string name="server_unreachable_dialog_summary">Доступна скачанная музыка. Если продолжить, следующая проверка будет через час.</string>
-    <string name="server_unreachable_dialog_positive_button">Продолжить</string>
+    <string name="server_unreachable_dialog_summary">Сервер сейчас не отвечает, доступна скачанная музыка. «Повторить» проверит связь снова, «Оффлайн режим» оставит скачанное на час, два, три или на своё время.</string>
     <string name="server_unreachable_dialog_neutral_button">Ко входу</string>
-    <string name="server_unreachable_dialog_negative_button">Отмена</string>
     <!-- Track info: plain words instead of file-system terms. -->
     <string name="track_info_suffix">Формат</string>
     <string name="track_info_transcoded_content_type">Тип после перекодирования</string>

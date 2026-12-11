@@ -411,23 +411,39 @@ object HubClient {
     private fun <T> post(body: Any?, path: String, type: Class<T>): T {
         val explicitProbe = loginEndpoint.get()
         val base = explicitProbe ?: baseUrl()
-        val request = Request.Builder().url("$base$path")
-        if (body != null) request.post(gson.toJson(body).toRequestBody(JSON))
-        val prepared = request.build()
         try {
-            loginHttp.newCall(prepared).execute().use { r ->
-                if (!r.isSuccessful) throw error(r)
-                if (explicitProbe == null) cookieJar.saveFromResponse(prepared.url, Cookie.parseAll(prepared.url, r.headers))
-                flushCookies()
-                return parse(r, type)
-            }
+            return postAt(base, body, path, type, explicitProbe == null)
         } catch (e: HubException) {
             throw e
         } catch (e: IOException) {
             invalidate()
-            throw HubException("Хаб недоступен: ${e.message ?: e.javaClass.simpleName}")
+            // An explicit probe names its address, so it does not fall back to the other one.
+            val other = if (explicitProbe == null) otherBase(base) else null
+            if (other == null) throw unreachable(e)
+            try {
+                return postAt(other, body, path, type, true)
+            } catch (e2: HubException) {
+                throw e2
+            } catch (e2: IOException) {
+                invalidate()
+                throw unreachable(e2)
+            }
         }
     }
+
+    private fun <T> postAt(base: String, body: Any?, path: String, type: Class<T>, saveCookies: Boolean): T {
+        val request = Request.Builder().url("$base$path")
+        if (body != null) request.post(gson.toJson(body).toRequestBody(JSON))
+        val prepared = request.build()
+        loginHttp.newCall(prepared).execute().use { r ->
+            if (!r.isSuccessful) throw error(r)
+            if (saveCookies) cookieJar.saveFromResponse(prepared.url, Cookie.parseAll(prepared.url, r.headers))
+            flushCookies()
+            return parse(r, type)
+        }
+    }
+
+    private fun unreachable(e: IOException) = HubException("Хаб недоступен: ${e.message ?: e.javaClass.simpleName}")
 
     /** Runs a call against the Hub, signing in again once when the session has expired. */
     @WorkerThread
@@ -435,9 +451,26 @@ object HubClient {
     fun <T> call(build: (base: String) -> Request, handle: (Response) -> T): T {
         accountSession.get()?.let { session ->
             val request = build(session.base).newBuilder().header("Cookie", session.cookie).build()
-            return fixedCookieHttp.newCall(request).execute().use { if (!it.isSuccessful) throw error(it); handle(it) }
+            val result = fixedCookieHttp.newCall(request).execute().use { if (!it.isSuccessful) throw error(it); handle(it) }
+            HomeServerStatus.onHubAnswered()
+            return result
         }
         val base = baseUrl()
+        val result = try {
+            callAt(base, build, handle)
+        } catch (e: HubException) {
+            throw e
+        } catch (e: IOException) {
+            // The address in use did not answer (e.g. the home one, after leaving the LAN): the other one gets the request.
+            val other = otherBase(base) ?: throw e
+            invalidate()
+            callAt(other, build, handle)
+        }
+        HomeServerStatus.onHubAnswered()
+        return result
+    }
+
+    private fun <T> callAt(base: String, build: (base: String) -> Request, handle: (Response) -> T): T {
         val target = HubConfig.loginTarget(base) ?: throw HubException("Сначала войдите в выбранный сервер", 401)
         val first = fixedCookieHttp.newCall(authenticatedRequest(build(base), target)).execute()
         if (HubConfig.loginTarget(base) != target) {
@@ -449,6 +482,10 @@ object HubClient {
         login(base, target)
         return fixedCookieHttp.newCall(authenticatedRequest(build(base), target)).execute().use { if (!it.isSuccessful) throw error(it); handle(it) }
     }
+
+    /** The Hub's other address (home or public) when [failed] is one of the two. */
+    private fun otherBase(failed: String): String? =
+        listOfNotNull(HubConfig.remoteUrl(), HubConfig.localUrl()).firstOrNull { it.isNotEmpty() && it != failed }
 
     // --- API --------------------------------------------------------------------------------
 

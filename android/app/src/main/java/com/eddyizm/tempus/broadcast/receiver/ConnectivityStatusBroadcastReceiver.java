@@ -9,6 +9,8 @@ import android.view.View;
 import androidx.annotation.OptIn;
 import androidx.media3.common.util.UnstableApi;
 
+import com.eddyizm.tempus.homemusic.HomeServerStatus;
+import com.eddyizm.tempus.homemusic.HubConfig;
 import com.eddyizm.tempus.ui.activity.MainActivity;
 
 @OptIn(markerClass = UnstableApi.class)
@@ -22,6 +24,11 @@ public class ConnectivityStatusBroadcastReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (ConnectivityManager.CONNECTIVITY_ACTION.equals(intent.getAction())) {
+            if (HubConfig.isEnabled()) {
+                HomeServerStatus.syncBanner(activity);
+                return;
+            }
+
             boolean noConnectivity = intent.getBooleanExtra(ConnectivityManager.EXTRA_NO_CONNECTIVITY, false);
 
             if (noConnectivity) {

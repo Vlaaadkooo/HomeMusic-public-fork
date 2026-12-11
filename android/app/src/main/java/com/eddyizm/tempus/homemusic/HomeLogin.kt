@@ -465,7 +465,7 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
 
     private fun signInWithCleanSession(user: String, password: String) {
         val existing = saved.firstOrNull { LocalServers.same(it.address, server) && it.username == user }
-        val local: String? = null
+        val local = musicLocalAddress(server, existing)
         val account = Server(
             serverId = existing?.serverId ?: UUID.randomUUID().toString(),
             serverName = existing?.serverName ?: "HomeMusic",
@@ -496,6 +496,17 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
         })
     }
 
+    /**
+     * The other address of the music server signed in to: the one kept for the same server, else the build's pair
+     * of [typed]. The Hub's music_url is not used: nothing here proves it is the same server.
+     */
+    private fun musicLocalAddress(typed: String, existing: Server?): String? {
+        val kept = if (existing != null && LocalServers.same(existing.address, typed)) listOf(existing.localAddress) else emptyList()
+        val build = listOf(BuildConfig.MUSIC_URL, BuildConfig.MUSIC_LOCAL_URL).filter { it.isNotEmpty() }
+        val fromBuild = if (build.any { LocalServers.same(it, typed) }) build else emptyList()
+        return LocalServers.musicPair(typed, kept + fromBuild)
+    }
+
     private fun failed(message: String) {
         resetPreferences()
         if (!alive()) return
@@ -506,6 +517,9 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
     }
 
     private fun savePreferences(s: Server) {
+        // The Tailscale address belongs to one music server: another server starts without it. The public address
+        // (the identity the Hub is bound to) is set as before; only the address in use is the one it answers on.
+        if (!LocalServers.same(Preferences.getServer(), s.address)) Preferences.setTailscaleAddress(null)
         Preferences.setServerId(s.serverId)
         Preferences.setServer(s.address)
         Preferences.setLocalAddress(s.localAddress)

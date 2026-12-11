@@ -19,6 +19,9 @@ object HubConfig {
     const val PREF_ADMIN = "homemusic_admin"
     const val PREF_LEAVE = "homemusic_leave"
     const val PREF_TRAFFIC_STATS = "homemusic_traffic_stats"
+    const val PREF_OFFLINE = "homemusic_offline_mode"
+    const val PREF_MIX_REFRESH = "homemusic_mix_refresh"
+    const val PREF_MIX_CLEAR = "homemusic_mix_clear"
 
     /** Tempus's own «Выйти» in «Общие»: hidden, «Выйти» of the HomeMusic block takes its place. */
     const val PREF_TEMPUS_LOGOUT = "logout"
@@ -32,8 +35,11 @@ object HubConfig {
     private fun prefs(): SharedPreferences = App.getInstance().preferences
 
     fun selectServer(music: String, hub: String) {
-        prefs().edit().putString(PREF_MUSIC_SERVER, music)
-            .putString(PREF_HUB_URL, hub).putString(PREF_HUB_LOCAL_URL, "").apply()
+        val sameMusic = LocalServers.same(prefs().getString(PREF_MUSIC_SERVER, null), music)
+        val edit = prefs().edit().putString(PREF_MUSIC_SERVER, music).putString(PREF_HUB_URL, hub)
+        // The home address survives a sign-in to the same server; another server starts from the build's default.
+        if (!sameMusic) edit.remove(PREF_HUB_LOCAL_URL)
+        edit.apply()
         HubClient.invalidate()
     }
 
@@ -66,12 +72,5 @@ object HubConfig {
     }
 
     @JvmStatic
-    fun normalize(url: String?): String? {
-        var u = url?.trim().orEmpty()
-        if (u.isEmpty()) return null
-        if (!u.startsWith("http://", true) && !u.startsWith("https://", true)) u = "https://$u"
-        // The PWA lives at the root, so a pasted "/#/search" or trailing slash is dropped.
-        u = u.substringBefore('#').trimEnd('/')
-        return u
-    }
+    fun normalize(url: String?): String? = LocalServers.normalizeHub(url)
 }

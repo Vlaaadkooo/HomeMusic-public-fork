@@ -35,6 +35,14 @@ class HomeLoginTest {
     }
 
     @Test
+    fun signingInKeepsTheHomeAddressOfTheServerNotOnlyThePublicOne() {
+        // the public address typed, the home one kept from the build's pair of it
+        assertEquals("http://192.168.1.10:4533", LocalServers.musicPair("https://music.example.com", listOf(null, "http://192.168.1.10:4533")))
+        // the home address typed, the public one is the other address
+        assertEquals("https://music.example.com", LocalServers.musicPair("http://192.168.1.10:4533", listOf("https://music.example.com")))
+    }
+
+    @Test
     fun usernameFromEmail() {
         assertEquals("listener.k", HomeLogin.usernameFromEmail("Listener.K@example.com"))
         assertEquals("test_user-1", HomeLogin.usernameFromEmail("test_user-1@example.com"))

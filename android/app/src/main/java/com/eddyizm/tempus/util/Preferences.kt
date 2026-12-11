@@ -5,6 +5,7 @@ import androidx.core.content.edit
 import androidx.media3.common.Player
 import com.eddyizm.tempus.App
 import com.eddyizm.tempus.BuildConfig
+import com.eddyizm.tempus.homemusic.LocalServers
 import com.eddyizm.tempus.model.HomeSector
 import com.eddyizm.tempus.subsonic.models.OpenSubsonicExtension
 import com.google.gson.Gson
@@ -28,6 +29,8 @@ object Preferences {
     private const val OPEN_SUBSONIC = "open_subsonic"
     private const val OPEN_SUBSONIC_EXTENSIONS = "open_subsonic_extensions"
     private const val LOCAL_ADDRESS = "local_address"
+    /** The Navidrome address on Tailscale (100.64/10), typed in the HomeMusic settings; the key is the settings' one. */
+    const val TAILSCALE_ADDRESS = "homemusic_music_tailscale"
     private const val IN_USE_SERVER_ADDRESS = "in_use_server_address"
     private const val NEXT_SERVER_SWITCH = "next_server_switch"
     private const val PLAYBACK_SPEED = "playback_speed"
@@ -62,6 +65,8 @@ object Preferences {
     private const val ALBUM_ARTIST_ATTEMPTS_VERSION = "album_artist_backfill_attempts_version"
     private const val DATA_SAVING_MODE = "data_saving_mode"
     private const val SERVER_UNREACHABLE = "server_unreachable"
+    private const val SERVER_UNREACHABLE_SNOOZE_MS = 3600000L
+    private const val FORCED_OFFLINE_UNTIL = "homemusic_forced_offline_until"
     private const val SYNC_STARRED_ARTISTS_FOR_OFFLINE_USE = "sync_starred_artists_for_offline_use"
     private const val SYNC_STARRED_ALBUMS_FOR_OFFLINE_USE = "sync_starred_albums_for_offline_use"
     private const val SYNC_STARRED_TRACKS_FOR_OFFLINE_USE = "sync_starred_tracks_for_offline_use"
@@ -109,7 +114,6 @@ object Preferences {
     private const val SELECTED_EQUALIZER = "selected_equalizer"
     private const val EQUALIZER_ENABLED = "equalizer_enabled"
     private const val EQUALIZER_BAND_LEVELS = "equalizer_band_levels"
-    private const val MINI_SHUFFLE_BUTTON_VISIBILITY = "mini_shuffle_button_visibility"
     private const val CUSTOM_COMMAND_FIRST_BUTTON = "custom_command_first_button"
     private const val CUSTOM_COMMAND_SECOND_BUTTON = "custom_command_second_button"
     private const val ALBUM_DETAIL = "album_detail"
@@ -403,6 +407,25 @@ object Preferences {
     }
 
     @JvmStatic
+    fun getTailscaleAddress(): String? {
+        return App.getInstance().preferences.getString(TAILSCALE_ADDRESS, null)?.takeIf { it.isNotBlank() }
+    }
+
+    @JvmStatic
+    fun setTailscaleAddress(address: String?) {
+        App.getInstance().preferences.edit().putString(TAILSCALE_ADDRESS, address).apply()
+    }
+
+    /**
+     * The addresses of the music server other than the public one, in the order they are tried: the LAN address, then
+     * the Tailscale one. The public address stays the account's identity (the Hub is bound to it), so none of these
+     * replaces it; only the address in use does.
+     */
+    @JvmStatic
+    fun getAlternateServerAddresses(): List<String> =
+        LocalServers.alternates(getServer(), getLocalAddress(), getTailscaleAddress())
+
+    @JvmStatic
     fun getInUseServerAddress(): String? {
         return App.getInstance().preferences.getString(IN_USE_SERVER_ADDRESS, null)
             ?.takeIf { it.isNotBlank() }
@@ -414,14 +437,17 @@ object Preferences {
         App.getInstance().preferences.edit().putString(IN_USE_SERVER_ADDRESS, address).apply()
     }
 
+    /** The app talks to an alternate address (LAN or Tailscale) now, not to the public one. */
     @JvmStatic
     fun isInUseServerAddressLocal(): Boolean {
-        return getInUseServerAddress() == getLocalAddress()
+        val inUse = getInUseServerAddress()
+        return inUse != null && inUse != getServer()
     }
 
+    /** From the public address to the first alternate, and back from an alternate to the public one. */
     @JvmStatic
     fun switchInUseServerAddress() {
-        val inUseAddress = if (getInUseServerAddress() == getServer()) getLocalAddress() else getServer()
+        val inUseAddress = if (getInUseServerAddress() == getServer()) getAlternateServerAddresses().firstOrNull() else getServer()
         App.getInstance().preferences.edit().putString(IN_USE_SERVER_ADDRESS, inUseAddress).apply()
     }
 
@@ -429,7 +455,7 @@ object Preferences {
     fun isServerSwitchable(): Boolean {
         return App.getInstance().preferences.getLong(
                 NEXT_SERVER_SWITCH, 0
-        ) + 15000 < System.currentTimeMillis() && !getServer().isNullOrEmpty() && !getLocalAddress().isNullOrEmpty()
+        ) + 15000 < System.currentTimeMillis() && !getServer().isNullOrEmpty() && getAlternateServerAddresses().isNotEmpty()
     }
 
     @JvmStatic
@@ -736,16 +762,6 @@ object Preferences {
     }
 
     @JvmStatic
-    fun showShuffleInsteadOfHeart(): Boolean {
-        return App.getInstance().preferences.getBoolean(MINI_SHUFFLE_BUTTON_VISIBILITY, false)
-    }
-
-    @JvmStatic
-    fun setShuffleInsteadOfHeart(enabled: Boolean) {
-        App.getInstance().preferences.edit().putBoolean(MINI_SHUFFLE_BUTTON_VISIBILITY, enabled).apply()
-    }
-
-    @JvmStatic
     fun getCustomCommandFirstButton(): String? {
         return App.getInstance().preferences.getString(CUSTOM_COMMAND_FIRST_BUTTON, "[heartID]")
     }
@@ -757,14 +773,35 @@ object Preferences {
 
     @JvmStatic
     fun showServerUnreachableDialog(): Boolean {
-        return App.getInstance().preferences.getLong(
+        return !isForcedOfflineActive() && App.getInstance().preferences.getLong(
                 SERVER_UNREACHABLE, 0
-        ) + 86400000 < System.currentTimeMillis()
+        ) + SERVER_UNREACHABLE_SNOOZE_MS < System.currentTimeMillis()
     }
 
     @JvmStatic
     fun setServerUnreachableDatetime() {
         App.getInstance().preferences.edit().putLong(SERVER_UNREACHABLE, System.currentTimeMillis()).apply()
+    }
+
+    /** End of the forced offline mode chosen in the unreachable dialog; 0 when none. */
+    @JvmStatic
+    fun getForcedOfflineUntil(): Long {
+        return App.getInstance().preferences.getLong(FORCED_OFFLINE_UNTIL, 0L)
+    }
+
+    @JvmStatic
+    fun setForcedOfflineUntil(untilMs: Long) {
+        App.getInstance().preferences.edit().putLong(FORCED_OFFLINE_UNTIL, untilMs).apply()
+    }
+
+    @JvmStatic
+    fun isForcedOfflineActive(): Boolean {
+        return getForcedOfflineUntil() > System.currentTimeMillis()
+    }
+
+    @JvmStatic
+    fun clearForcedOffline() {
+        setForcedOfflineUntil(0L)
     }
 
     @JvmStatic
