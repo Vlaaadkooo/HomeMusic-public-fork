@@ -29,6 +29,8 @@ object Preferences {
     private const val OPEN_SUBSONIC = "open_subsonic"
     private const val OPEN_SUBSONIC_EXTENSIONS = "open_subsonic_extensions"
     private const val LOCAL_ADDRESS = "local_address"
+    /** The Navidrome address in the home (LAN) network, typed in the HomeMusic settings; the key is the settings' one. */
+    const val LAN_ADDRESS = "homemusic_music_lan"
     /** The Navidrome address on Tailscale (100.64/10), typed in the HomeMusic settings; the key is the settings' one. */
     const val TAILSCALE_ADDRESS = "homemusic_music_tailscale"
     private const val IN_USE_SERVER_ADDRESS = "in_use_server_address"
@@ -407,6 +409,16 @@ object Preferences {
     }
 
     @JvmStatic
+    fun getLanAddress(): String? {
+        return App.getInstance().preferences.getString(LAN_ADDRESS, null)?.takeIf { it.isNotBlank() }
+    }
+
+    @JvmStatic
+    fun setLanAddress(address: String?) {
+        App.getInstance().preferences.edit().putString(LAN_ADDRESS, address).apply()
+    }
+
+    @JvmStatic
     fun getTailscaleAddress(): String? {
         return App.getInstance().preferences.getString(TAILSCALE_ADDRESS, null)?.takeIf { it.isNotBlank() }
     }
@@ -417,13 +429,17 @@ object Preferences {
     }
 
     /**
-     * The addresses of the music server other than the public one, in the order they are tried: the LAN address, then
-     * the Tailscale one. The public address stays the account's identity (the Hub is bound to it), so none of these
-     * replaces it; only the address in use does.
+     * The addresses of the music server other than the public one, in the order they are tried: the LAN address
+     * (the one set in the settings, else the one remembered at sign-in), then the Tailscale one. The public address
+     * stays the account's identity (the Hub is bound to it), so none of these replaces it; only the address in use does.
      */
     @JvmStatic
     fun getAlternateServerAddresses(): List<String> =
-        LocalServers.alternates(getServer(), getLocalAddress(), getTailscaleAddress())
+        LocalServers.alternates(
+            getServer(),
+            LocalServers.preferredLan(getLanAddress(), getLocalAddress()),
+            getTailscaleAddress(),
+        )
 
     @JvmStatic
     fun getInUseServerAddress(): String? {

@@ -43,6 +43,19 @@ class HomeLoginTest {
     }
 
     @Test
+    fun theSignInTakesAHomeAddressAndATailscaleOne() {
+        // a LAN address, a plain host name and a Tailscale address all become the player's kind of address
+        assertEquals("http://192.168.1.10:4533", LocalServers.music("192.168.1.10:4533"))
+        assertEquals("http://music-pc:4533", LocalServers.music("music-pc"))
+        assertEquals("http://100.101.102.103:4533", LocalServers.music("100.101.102.103"))
+        assertTrue(LocalServers.isCleartextHost("192.168.1.10"))
+        assertTrue(LocalServers.isCleartextHost("100.101.102.103"))
+        // and neither is mistaken for the other field in the settings
+        assertNull(LocalServers.lan("100.101.102.103"))
+        assertNull(LocalServers.tailscale("192.168.1.10"))
+    }
+
+    @Test
     fun usernameFromEmail() {
         assertEquals("listener.k", HomeLogin.usernameFromEmail("Listener.K@example.com"))
         assertEquals("test_user-1", HomeLogin.usernameFromEmail("test_user-1@example.com"))

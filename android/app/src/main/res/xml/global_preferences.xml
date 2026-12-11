@@ -19,6 +19,13 @@
             android:singleLine="true" />
 
         <EditTextPreference
+            android:key="homemusic_music_lan"
+            android:title="@string/homemusic_settings_lan"
+            android:dialogTitle="@string/homemusic_settings_lan"
+            android:dialogMessage="@string/homemusic_settings_lan_dialog"
+            android:singleLine="true" />
+
+        <EditTextPreference
             android:key="homemusic_music_tailscale"
             android:title="@string/homemusic_settings_tailscale"
             android:dialogTitle="@string/homemusic_settings_tailscale"

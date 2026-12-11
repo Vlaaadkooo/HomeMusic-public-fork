@@ -517,9 +517,12 @@ class HomeLogin private constructor(private val fragment: Fragment, private val 
     }
 
     private fun savePreferences(s: Server) {
-        // The Tailscale address belongs to one music server: another server starts without it. The public address
-        // (the identity the Hub is bound to) is set as before; only the address in use is the one it answers on.
-        if (!LocalServers.same(Preferences.getServer(), s.address)) Preferences.setTailscaleAddress(null)
+        // The LAN and Tailscale addresses belong to one music server: another server starts without them. The public
+        // address (the identity the Hub is bound to) is set as before; only the address in use is the one it answers on.
+        if (!LocalServers.same(Preferences.getServer(), s.address)) {
+            Preferences.setLanAddress(null)
+            Preferences.setTailscaleAddress(null)
+        }
         Preferences.setServerId(s.serverId)
         Preferences.setServer(s.address)
         Preferences.setLocalAddress(s.localAddress)

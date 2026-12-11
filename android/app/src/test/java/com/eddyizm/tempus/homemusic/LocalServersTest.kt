@@ -98,6 +98,44 @@ class LocalServersTest {
         assertFalse(LocalServers.isTailscaleHost("100.200.0.1"))
     }
 
+    @Test fun aLanNavidromeAddressIsTheHomeNetworkOnly() {
+        assertEquals("http://192.168.1.10:4533", LocalServers.lan("192.168.1.10"))
+        assertEquals("http://192.168.1.10:4533", LocalServers.lan(" 192.168.1.10:4533/ "))
+        assertEquals("http://10.1.2.3", LocalServers.lan("http://10.1.2.3/"))
+        assertEquals("http://music-pc.local:4533", LocalServers.lan("music-pc.local"))
+        // a plain host name in the home network, as the sign-in field takes it
+        assertEquals("http://music-pc:4533", LocalServers.lan("music-pc"))
+        // Tailscale and public addresses have their own fields
+        assertNull(LocalServers.lan("100.101.102.103:4533"))
+        assertNull(LocalServers.lan("100.64.0.1"))
+        assertNull(LocalServers.lan("music.example.com"))
+        assertNull(LocalServers.lan("203.0.113.10:4533"))
+        assertNull(LocalServers.lan(""))
+        assertNull(LocalServers.lan(" "))
+        assertNull(LocalServers.lan(null))
+        assertNull(LocalServers.lan("not an address"))
+    }
+
+    @Test fun theSettingsLanIsPreferredOverTheOneRememberedAtSignIn() {
+        assertEquals("http://192.168.1.10:4533", LocalServers.preferredLan("192.168.1.10", "192.168.1.99"))
+        assertEquals("http://192.168.1.99:4533", LocalServers.preferredLan(null, "192.168.1.99"))
+        assertEquals("http://192.168.1.99:4533", LocalServers.preferredLan(" ", "192.168.1.99"))
+        // a value of another kind is not a home address, so the remembered one stays
+        assertEquals("http://192.168.1.99:4533", LocalServers.preferredLan("100.101.102.103", "192.168.1.99"))
+        assertEquals("http://192.168.1.99:4533", LocalServers.preferredLan("music.example.com", "192.168.1.99"))
+        assertNull(LocalServers.preferredLan(null, null))
+        assertNull(LocalServers.preferredLan("100.101.102.103", "203.0.113.10"))
+    }
+
+    @Test fun bothAlternatesAreNormalizedAndKeptApartFromTheHubBoundIdentity() {
+        assertEquals(
+            listOf("http://192.168.1.10:4533", "http://100.101.102.103:4533"),
+            LocalServers.alternates("https://music.example.com", "192.168.1.10:4533", "100.101.102.103"),
+        )
+        // an invalid or empty field adds nothing
+        assertEquals(emptyList<String>(), LocalServers.alternates("https://music.example.com", "not an address", "nonsense"))
+    }
+
     @Test fun theAlternatesAreTheLanThenTailscaleAndNeverThePublicOne() {
         val server = "https://music.example.com"
         assertEquals(

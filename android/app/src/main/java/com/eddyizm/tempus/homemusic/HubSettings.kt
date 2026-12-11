@@ -49,6 +49,9 @@ object HubSettings {
         fragment.findPreference<EditTextPreference>(HubConfig.PREF_HUB_LOCAL_URL)?.let { pref ->
             setUp(fragment, pref, BuildConfig.HUB_LOCAL_URL, home = true)
         }
+        fragment.findPreference<EditTextPreference>(Preferences.LAN_ADDRESS)?.let { pref ->
+            bindLan(fragment, pref)
+        }
         fragment.findPreference<EditTextPreference>(Preferences.TAILSCALE_ADDRESS)?.let { pref ->
             bindTailscale(fragment, pref)
         }
@@ -383,28 +386,62 @@ object HubSettings {
     }
 
     /**
+     * «Адрес Navidrome в домашней сети»: a private address, a .local/.lan name or a plain host name, tried before
+     * the Tailscale one and the public one. It is kept apart from the sign-in address, so it can be set or changed
+     * in any network; the Hub stays bound to the account's public address.
+     */
+    private fun bindLan(fragment: PreferenceFragmentCompat, pref: EditTextPreference) {
+        bindMusicAddress(fragment, pref, LocalServers::lan, R.string.homemusic_settings_lan_invalid) { p ->
+            val typed = p.text?.takeIf { it.isNotBlank() }
+            if (typed != null) {
+                LocalServers.lan(typed) ?: p.context.getString(R.string.homemusic_settings_lan_invalid)
+            } else {
+                // Nothing is set here yet: the address remembered at sign-in is the one the player tries.
+                val remembered = LocalServers.preferredLan(Preferences.getLanAddress(), Preferences.getLocalAddress())
+                remembered?.let { p.context.getString(R.string.homemusic_settings_lan_from_login, it) }
+                    ?: p.context.getString(R.string.homemusic_settings_lan_none)
+            }
+        }
+    }
+
+    /**
      * «Адрес Navidrome по Tailscale»: a 100.64/10 address, tried after the home one and before the public one. Only a
      * valid address is kept; the Hub is bound to the public address, so nothing here changes that binding.
      */
     private fun bindTailscale(fragment: PreferenceFragmentCompat, pref: EditTextPreference) {
+        bindMusicAddress(fragment, pref, LocalServers::tailscale, R.string.homemusic_settings_tailscale_invalid) { p ->
+            val typed = p.text?.takeIf { it.isNotBlank() }
+            if (typed == null) p.context.getString(R.string.homemusic_settings_tailscale_none)
+            else LocalServers.tailscale(typed) ?: p.context.getString(R.string.homemusic_settings_tailscale_invalid)
+        }
+    }
+
+    /** A Navidrome address field: a single-line URL, its summary, and only a valid address is kept. */
+    private fun bindMusicAddress(
+        fragment: PreferenceFragmentCompat,
+        pref: EditTextPreference,
+        normalize: (String?) -> String?,
+        invalid: Int,
+        summary: (EditTextPreference) -> String,
+    ) {
         pref.setOnBindEditTextListener { edit ->
             edit.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             edit.setSingleLine()
             edit.setSelection(edit.text.length)
         }
-        pref.summaryProvider = Preference.SummaryProvider<EditTextPreference> { p ->
-            val typed = p.text?.takeIf { it.isNotBlank() }
-            if (typed == null) p.context.getString(R.string.homemusic_settings_tailscale_none)
-            else LocalServers.tailscale(typed) ?: p.context.getString(R.string.homemusic_settings_tailscale_invalid)
-        }
+        pref.summaryProvider = Preference.SummaryProvider<EditTextPreference> { summary(it) }
         pref.setOnPreferenceChangeListener { _, value ->
             val typed = (value as? String).orEmpty()
-            if (typed.isNotBlank() && LocalServers.tailscale(typed) == null) {
-                Toast.makeText(fragment.requireContext(), R.string.homemusic_settings_tailscale_invalid, Toast.LENGTH_LONG).show()
+            if (typed.isNotBlank() && normalize(typed) == null) {
+                Toast.makeText(fragment.requireContext(), invalid, Toast.LENGTH_LONG).show()
                 return@setOnPreferenceChangeListener false
             }
-            // the value is written after this returns: the address is checked again then
-            HomeMusic.main.post { (fragment.activity as? MainActivity)?.retryServerCheck() }
+            // The value is written after this returns: keep it the way the player needs it (scheme, port, no slash),
+            // then check the connection again.
+            HomeMusic.main.post {
+                normalize(pref.text)?.takeIf { it.isNotEmpty() && it != pref.text }?.let { pref.text = it }
+                (fragment.activity as? MainActivity)?.retryServerCheck()
+            }
             true
         }
     }

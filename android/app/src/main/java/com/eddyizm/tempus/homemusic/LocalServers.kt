@@ -62,12 +62,32 @@ object LocalServers {
     }
 
     /**
+     * The Navidrome address in the home network, as the app keeps it (port 4533 when none is written): a private
+     * address, a .local/.lan name, localhost or a plain host name such as "music-pc"; null when [input] is empty,
+     * is on Tailscale, or is a public address. Those belong to another field.
+     */
+    fun lan(input: String?): String? {
+        if (input.isNullOrBlank()) return null
+        val address = music(input.trim()) ?: return null
+        if (isTailscaleHost(address)) return null
+        val name = host(address) ?: return null
+        // A public name has dots and is not a LAN address; "music-pc" and "music-pc.local" have none or are one.
+        return address.takeIf { isLanAddress(address) || !name.contains('.') }
+    }
+
+    /**
+     * The home address to try: the one set in the settings, else the one remembered at sign-in. Both are checked
+     * the same way, so a value of another kind is not used.
+     */
+    fun preferredLan(configured: String?, remembered: String?): String? = lan(configured) ?: lan(remembered)
+
+    /**
      * The other addresses Navidrome may answer on, in the order they are tried: the LAN one, then the Tailscale one.
      * The public [server] is not among them (it is the account's identity, and the fallback), and no address is listed twice.
      */
     fun alternates(server: String?, lan: String?, tailscaleInput: String?): List<String> =
-        listOfNotNull(lan?.takeIf { it.isNotBlank() }, tailscale(tailscaleInput))
-            .distinctBy { music(it) ?: it }
+        listOfNotNull(music(lan.orEmpty()), tailscale(tailscaleInput))
+            .distinctBy { it }
             .filter { !same(it, server) }
 
     private fun ipv4(host: String): IntArray? {

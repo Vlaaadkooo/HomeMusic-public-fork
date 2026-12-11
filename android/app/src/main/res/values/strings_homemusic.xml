@@ -33,8 +33,13 @@
     <string name="homemusic_settings_hub_local_url">Домашний адрес Хаба</string>
     <string name="homemusic_settings_hub_local_url_dialog">Используется, когда отвечает (дома по Wi-Fi). Оставьте пустым, чтобы всегда ходить через интернет</string>
     <string name="homemusic_settings_local_none">Не используется</string>
+    <string name="homemusic_settings_lan">Адрес Navidrome в домашней сети</string>
+    <string name="homemusic_settings_lan_dialog">Локальный адрес: 192.168.x.x:4533, music-pc.local или имя ПК. Пробуется первым — дома по Wi-Fi. Привязка аккаунта к Хабу не меняется. Оставьте пустым, чтобы не использовать</string>
+    <string name="homemusic_settings_lan_none">Не задан</string>
+    <string name="homemusic_settings_lan_from_login">Из входа: %1$s</string>
+    <string name="homemusic_settings_lan_invalid">Нужен локальный адрес, например 192.168.1.10:4533 или music-pc.local</string>
     <string name="homemusic_settings_tailscale">Адрес Navidrome по Tailscale</string>
-    <string name="homemusic_settings_tailscale_dialog">Адрес вида 100.101.102.103:4533 из сети Tailscale. Пробуется после домашнего адреса и до публичного; Хаб от него не меняется. Оставьте пустым, чтобы не использовать</string>
+    <string name="homemusic_settings_tailscale_dialog">Адрес вида 100.101.102.103:4533 из сети Tailscale: работает из любой сети, пока включён Tailscale. Пробуется после локального адреса и до публичного; привязка аккаунта к Хабу не меняется. Оставьте пустым, чтобы не использовать</string>
     <string name="homemusic_settings_tailscale_none">Не задан</string>
     <string name="homemusic_settings_tailscale_invalid">Нужен адрес из сети Tailscale (100.64.0.0/10), например 100.101.102.103:4533</string>
     <string name="homemusic_settings_economy">Экономия мобильного трафика</string>
@@ -158,12 +163,12 @@
     <!-- sign-in -->
     <string name="homemusic_login_title">HomeMusic</string>
     <string name="homemusic_login_server_subtitle">Выберите свой сервер HomeMusic</string>
-    <string name="homemusic_login_server">Navidrome: IP или адрес сервера</string>
-    <string name="homemusic_login_server_helper">Укажите IP или имя ПК в своей сети. Без порта используется 4533.</string>
+    <string name="homemusic_login_server">Navidrome: локальный или Tailscale-адрес</string>
+    <string name="homemusic_login_server_helper">Локальный адрес (192.168.x.x или имя ПК) — дома по Wi-Fi; адрес Tailscale (100.x) — из любой сети. Без порта используется 4533.</string>
     <string name="homemusic_login_server_reset">Вернуть адрес по умолчанию</string>
     <string name="homemusic_login_next">Далее</string>
-    <string name="homemusic_login_server_bad">Укажите IP или адрес Navidrome, например http://music-pc.local:4533</string>
-    <string name="homemusic_login_server_unreachable">Сервер не отвечает. Проверьте адрес и подключение к своей сети</string>
+    <string name="homemusic_login_server_bad">Укажите адрес Navidrome: локальный (192.168.1.10:4533, music-pc.local) или Tailscale (100.101.102.103:4533)</string>
+    <string name="homemusic_login_server_unreachable">Сервер не отвечает. Проверьте адрес, Wi-Fi или включённый Tailscale</string>
     <string name="homemusic_login_server_not_music">По этому адресу нет сервера музыки</string>
     <string name="homemusic_login_account_subtitle">Войдите в свой аккаунт</string>
     <string name="homemusic_login_register_subtitle">Новый аккаунт по коду приглашения</string>

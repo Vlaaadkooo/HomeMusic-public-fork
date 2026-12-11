@@ -579,6 +579,7 @@ public class MainActivity extends BaseActivity {
         Preferences.setPassword(null);
         Preferences.setServer(null);
         Preferences.setLocalAddress(null);
+        Preferences.setLanAddress(null);
         Preferences.setTailscaleAddress(null);
         Preferences.setUser(null);
         Preferences.setClientCert(null);
