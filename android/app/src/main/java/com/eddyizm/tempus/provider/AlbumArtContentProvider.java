@@ -17,6 +17,7 @@ import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.eddyizm.tempus.BuildConfig;
 import com.eddyizm.tempus.glide.CustomGlideRequest;
+import com.eddyizm.tempus.util.ExternalAudioArtwork;
 import com.eddyizm.tempus.util.Preferences;
 import com.eddyizm.tempus.util.RadioCoverArtDownloader;
 
@@ -63,6 +64,10 @@ public class AlbumArtContentProvider extends ContentProvider {
             // (SystemUI media controls, Android Auto) cannot open directly. Reading it here in the
             // provider's own process and piping the bytes makes it accessible cross-process.
             localFile = RadioCoverArtDownloader.getLocalCoverFile(albumId.substring("rl_".length()));
+        } else if (albumId != null && albumId.startsWith("ea_")) {
+            // Embedded artwork is cached app-privately and served through this provider so the
+            // same artwork URI works for Glide and cross-process media clients.
+            localFile = ExternalAudioArtwork.getFile(context, albumId);
         } else if (albumId != null && albumId.startsWith("ir_")) {
             String encodedUrl = albumId.substring("ir_".length());
             String decodedUrl = new String(Base64.decode(encodedUrl, Base64.URL_SAFE | Base64.NO_WRAP));

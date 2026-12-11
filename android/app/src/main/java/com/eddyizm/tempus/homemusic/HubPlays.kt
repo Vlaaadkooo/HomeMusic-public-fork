@@ -182,6 +182,16 @@ object HubPlays {
         return found
     }
 
+    /** The server answered and stayed reachable ([HomeServerStatus]): the waiting events go now, not at the end of a backoff. */
+    @JvmStatic
+    fun onStable() {
+        if (!HubConfig.isEnabled()) return
+        worker.execute {
+            sender.resetBackoff()
+            schedule(0)
+        }
+    }
+
     /** Sends everything now (the background worker). */
     @JvmStatic
     @WorkerThread
@@ -229,7 +239,7 @@ object HubPlays {
             404 -> PlaySender.Outcome.NO_ENDPOINT
             413 -> { Log.w(TAG, "play event batch too large; splitting or retaining single event"); PlaySender.Outcome.TOO_LARGE }
             // signed out (the sign-in again failed), throttled, or not a refusal of the batch at all
-            0, 401, 403, 408, 429 -> PlaySender.Outcome.RETRY
+            0, 401, 403, 408, 409, 429 -> PlaySender.Outcome.RETRY
             in 400..499 -> PlaySender.Outcome.REFUSED
             else -> PlaySender.Outcome.RETRY
         }

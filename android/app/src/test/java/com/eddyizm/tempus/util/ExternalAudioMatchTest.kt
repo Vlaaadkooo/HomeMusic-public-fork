@@ -1,5 +1,7 @@
 package com.eddyizm.tempus.util
 
+import com.eddyizm.tempus.model.Download
+import com.eddyizm.tempus.subsonic.models.Child
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -65,6 +67,19 @@ class ExternalAudioMatchTest {
     }
 
     @Test
+    fun duplicateSearchRowsForSameIdDoNotMakeAnOtherwiseUniqueMatchAmbiguous() {
+        val candidate = AudioMatchCandidate("one", "Intro", "Artist", durationSeconds = 91)
+
+        assertSame(
+            candidate,
+            ExternalAudioMatch.findUniqueMatch(
+                AudioMatchMetadata("Intro", "Artist", durationSeconds = 91),
+                listOf(candidate, candidate.copy()),
+            ),
+        )
+    }
+
+    @Test
     fun rejectsDifferentDurationVersionsAndDifferentArtists() {
         val candidates = listOf(
             AudioMatchCandidate("long-version", "Song", "Artist", durationSeconds = 240),
@@ -100,5 +115,47 @@ class ExternalAudioMatchTest {
         val first = ExternalAudioMatch.localId("content://example/document/track")
         assertEquals(first, ExternalAudioMatch.localId("content://example/document/track"))
         assertTrue(first.startsWith("local:"))
+    }
+
+    @Test
+    fun mergedLibraryRowKeepsExistingRecordAndPrefersServerThenCachedThenEmbeddedArtwork() {
+        val existing = Download("server-id").apply {
+            title = "Song"
+            downloadUri = "content://example/old"
+            coverArtId = "cached-cover"
+        }
+        val matched = Child("server-id").apply {
+            title = "Song"
+            coverArtId = "server-cover"
+        }
+
+        val merged = ExternalAudioMatch.mergeMatchedDownload(
+            matched,
+            existing,
+            "content://example/old",
+            "ea_embedded",
+        )
+
+        assertSame(existing, merged)
+        assertEquals("server-cover", merged.coverArtId)
+        assertEquals("content://example/old", merged.downloadUri)
+        assertEquals(1, merged.downloadState)
+    }
+
+    @Test
+    fun matchedLibraryWithoutCoverUsesCachedCoverBeforeEmbeddedArtwork() {
+        val existing = Download("server-id").apply { coverArtId = "cached-cover" }
+        val merged = ExternalAudioMatch.mergeMatchedDownload(
+            Child("server-id"),
+            existing,
+            "content://example/track",
+            "ea_embedded",
+        )
+
+        assertEquals("cached-cover", merged.coverArtId)
+        assertEquals(
+            "ea_embedded",
+            ExternalAudioMatch.preferredCoverArtId(null, null, "ea_embedded"),
+        )
     }
 }

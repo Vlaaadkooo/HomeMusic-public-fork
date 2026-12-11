@@ -24,6 +24,7 @@ class HubSyncWorker(context: Context, params: WorkerParameters) : Worker(context
         // listening events that could not go yet (offline): again now
         runCatching { HubPlays.flushNow() }.onFailure { Log.d(TAG, "Play events: ${it.message}") }
         CatalogFavorites.flushNow()
+        runCatching { FavoriteOutbox.flushNow() }.onFailure { Log.d(TAG, "Favorites: ${it.message}") }
         return Result.success()
     }
 

@@ -1,5 +1,7 @@
 package com.eddyizm.tempus.util
 
+import com.eddyizm.tempus.model.Download
+import com.eddyizm.tempus.subsonic.models.Child
 import java.security.MessageDigest
 import java.text.Normalizer
 import java.util.Locale
@@ -33,7 +35,7 @@ object ExternalAudioMatch {
         val title = normalize(file.title)
         if (title.isEmpty()) return null
 
-        val eligible = candidates.mapNotNull { candidate ->
+        val eligible = candidates.distinctBy { it.id }.mapNotNull { candidate ->
             if (candidate.id.isBlank() || normalize(candidate.title) != title) return@mapNotNull null
 
             val fileArtist = normalize(file.artist)
@@ -107,6 +109,50 @@ object ExternalAudioMatch {
     fun localId(uri: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(uri.toByteArray(Charsets.UTF_8))
         return "local:" + digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    /** Prefer artwork in order of authoritative library metadata, saved cache, then file tags. */
+    @JvmStatic
+    fun preferredCoverArtId(matched: String?, cached: String?, embedded: String?): String? =
+        matched?.takeIf(String::isNotBlank)
+            ?: cached?.takeIf(String::isNotBlank)
+            ?: embedded?.takeIf(String::isNotBlank)
+
+    /**
+     * Keep an existing library row (and its user/download metadata) while filling gaps from the
+     * freshly matched server result. The indexed file URI is used only when there is no usable
+     * local URI already attached to the library row.
+     */
+    @JvmStatic
+    fun mergeMatchedDownload(
+        matched: Child,
+        existing: Download?,
+        downloadUri: String?,
+        embeddedCoverArtId: String?,
+    ): Download {
+        val merged = existing ?: Download(matched)
+        if (existing != null) {
+            if (merged.title.isNullOrBlank()) merged.title = matched.title
+            if (merged.artist.isNullOrBlank()) merged.artist = matched.artist
+            if (merged.album.isNullOrBlank()) merged.album = matched.album
+            if (merged.albumId.isNullOrBlank()) merged.albumId = matched.albumId
+            if (merged.artistId.isNullOrBlank()) merged.artistId = matched.artistId
+            if (merged.albumArtist.isNullOrBlank()) merged.albumArtist = matched.albumArtist
+            if (merged.duration == null || merged.duration == 0) merged.duration = matched.duration
+            if (merged.track == null) merged.track = matched.track
+            if (merged.discNumber == null) merged.discNumber = matched.discNumber
+            if (merged.year == null) merged.year = matched.year
+            if (merged.genre.isNullOrBlank()) merged.genre = matched.genre
+            if (merged.coverArtId.isNullOrBlank()) merged.coverArtId = matched.coverArtId
+        }
+        merged.coverArtId = preferredCoverArtId(
+            matched.coverArtId,
+            merged.coverArtId,
+            embeddedCoverArtId,
+        )
+        merged.downloadState = 1
+        merged.downloadUri = downloadUri
+        return merged
     }
 
     @JvmStatic

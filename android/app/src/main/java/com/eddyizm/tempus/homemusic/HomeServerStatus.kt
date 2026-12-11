@@ -103,6 +103,7 @@ object ForcedOffline {
 object HomeServerStatus {
     private const val NETWORK_SETTLE_MS = 800L
     private const val HUB_KICK_MIN_GAP_MS = 30_000L
+    private const val STABLE_AFTER_MS = 4_000L
     const val DIALOG_TAG = "ServerUnreachableDialog"
 
     private val main = HomeMusic.main
@@ -115,6 +116,7 @@ object HomeServerStatus {
 
     private val expire = Runnable { expireForcedOffline() }
     private val networkSettled = Runnable { settleNetwork() }
+    private val stable = Runnable { kickOutboxes() }
 
     /** Forced offline: no pings and no background Hub work until the chosen time. */
     @JvmStatic
@@ -139,6 +141,7 @@ object HomeServerStatus {
     @JvmStatic
     fun onAnswered(activity: MainActivity, generation: Long) {
         if (!check.answered(generation, SystemClock.elapsedRealtime())) return
+        armStable()
         syncBanner(activity)
         dismissDialog(activity)
     }
@@ -146,6 +149,7 @@ object HomeServerStatus {
     @JvmStatic
     fun onUnanswered(activity: MainActivity, generation: Long) {
         if (!check.unanswered(generation)) return
+        disarmStable()
         syncBanner(activity)
         showDialogIfNeeded(activity)
     }
@@ -154,6 +158,7 @@ object HomeServerStatus {
     @JvmStatic
     fun onProbeAnswered(activity: MainActivity) {
         check.markOnline(SystemClock.elapsedRealtime())
+        armStable()
         syncBanner(activity)
         dismissDialog(activity)
     }
@@ -212,6 +217,7 @@ object HomeServerStatus {
     fun enableForcedOffline(activity: MainActivity, durationMs: Long) {
         Preferences.setForcedOfflineUntil(System.currentTimeMillis() + durationMs)
         check.supersede()
+        disarmStable()
         HubEvents.stop()
         scheduleExpiry(durationMs)
         syncBanner(activity)
@@ -247,6 +253,7 @@ object HomeServerStatus {
     @JvmStatic
     fun detach() {
         main.removeCallbacks(networkSettled)
+        disarmStable()
         val manager = App.getContext().getSystemService(ConnectivityManager::class.java)
         callback?.let { manager?.unregisterNetworkCallback(it) }
         callback = null
@@ -309,6 +316,7 @@ object HomeServerStatus {
         }
         if (network == lastNetwork) return
         lastNetwork = network
+        disarmStable()
         main.removeCallbacks(networkSettled)
         main.postDelayed(networkSettled, NETWORK_SETTLE_MS)
     }
@@ -318,5 +326,21 @@ object HomeServerStatus {
         if (isForcedOffline()) return
         HubClient.invalidate()
         activity.retryServerCheck()
+    }
+
+    // The server answered: once it has stayed reachable for a few seconds, the waiting ♥ and listening events go out.
+    // A network change or an unanswered check in between cancels that, so a flapping link sends nothing.
+    private fun armStable() {
+        main.removeCallbacks(stable)
+        if (!isForcedOffline()) main.postDelayed(stable, STABLE_AFTER_MS)
+    }
+
+    private fun disarmStable() = main.removeCallbacks(stable)
+
+    private fun kickOutboxes() {
+        if (isForcedOffline() || check.state != ServerCheckState.State.ONLINE) return
+        HubPlays.onStable()
+        CatalogFavorites.start()
+        FavoriteOutbox.flush()
     }
 }

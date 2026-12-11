@@ -224,6 +224,14 @@ class PlayEventStore(private val file: File) {
                 old.deviceId == event.deviceId && old.account == event.account && old.ts.take(15) == event.ts.take(15) &&
                 old.listenedMs != null && old.listenedMs <= event.listenedMs }
         }
+        if (event.kind == PlayEvent.DISLIKE || event.kind == PlayEvent.UNDISLIKE) {
+            // the newest mark of a track is the one that counts: an unsent earlier mark of it is dropped
+            val target = event.ref ?: event.ndSongId
+            if (target != null) list.removeAll { old ->
+                (old.kind == PlayEvent.DISLIKE || old.kind == PlayEvent.UNDISLIKE) && old.rejected == null &&
+                    old.account == event.account && (old.ref ?: old.ndSongId) == target
+            }
+        }
         list += event
         save(list)
         events = list
@@ -325,24 +333,31 @@ class PlaySender(
     private val compensationChains: () -> Boolean = typedFavorites,
     private val account: () -> String? = { null },
     private val checkpoints: () -> Boolean = { true },
+    private val maxBatchesPerFlush: Int = MAX_BATCHES_PER_FLUSH,
 ) {
     enum class Outcome { SENT, PARTIAL, REFUSED, TOO_LARGE, RETRY, NO_ENDPOINT }
 
     private var failures = 0
 
-    /** Sends what there is; returns the delay before the next try, or null when nothing is left. */
+    /**
+     * Sends what there is, at most [maxBatchesPerFlush] batches a pass, so a long offline backlog goes out in
+     * pauses; returns the delay before the next try, or null when nothing is left.
+     */
     @Synchronized
     fun flush(): Long? {
         val typed = typedFavorites()
         val chains = compensationChains()
         val checkpointSupport = checkpoints()
         var batchSize = batch
+        var sent = 0
         while (true) {
             val events = store.compatibleHead(batchSize, typed, chains, account(), checkpointSupport)
             if (events.isEmpty()) {
                 failures = 0
                 return if (store.size() > 0) CAPABILITY_RETRY_MS else null
             }
+            if (sent == maxBatchesPerFlush) return PACE_MS
+            sent++
             when (send(events)) {
                 Outcome.SENT -> {
                     failures = 0
@@ -354,7 +369,13 @@ class PlaySender(
                         store.quarantine(mapOf(events.single().eventId to "Server rejected single event as too large (413)"))
                     } else batchSize = (events.size / 2).coerceAtLeast(1)
                 }
-                Outcome.RETRY, Outcome.REFUSED -> return retryDelay(++failures)
+                // Split, so one event the Hub cannot take does not hold back every event behind it.
+                Outcome.REFUSED -> {
+                    if (events.size <= 1) {
+                        store.quarantine(mapOf(events.single().eventId to "Hub refused the event (400)"))
+                    } else batchSize = (events.size / 2).coerceAtLeast(1)
+                }
+                Outcome.RETRY -> return retryDelay(++failures)
                 Outcome.NO_ENDPOINT -> {
                     failures++
                     return NO_ENDPOINT_DELAY_MS
@@ -363,11 +384,19 @@ class PlaySender(
         }
     }
 
+    /** The server is back and stable: the next try is not held back by an earlier failure. */
+    @Synchronized
+    fun resetBackoff() {
+        failures = 0
+    }
+
     companion object {
         const val FIRST_RETRY_MS = 30_000L
         const val MAX_RETRY_MS = 30 * 60_000L
         const val NO_ENDPOINT_DELAY_MS = 6 * 60 * 60_000L
         const val CAPABILITY_RETRY_MS = 5 * 60_000L
+        const val MAX_BATCHES_PER_FLUSH = 4
+        const val PACE_MS = 2_000L
 
         fun retryDelay(failures: Int): Long =
             (FIRST_RETRY_MS shl (failures - 1).coerceIn(0, 10)).coerceAtMost(MAX_RETRY_MS)

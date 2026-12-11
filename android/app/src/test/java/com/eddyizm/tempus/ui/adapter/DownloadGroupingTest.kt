@@ -41,6 +41,34 @@ class DownloadGroupingTest {
     }
 
     @Test
+    fun trackViewReconcilesLegacyLocalAndServerRowsAndDeduplicatesShuffleAndCounts() {
+        val local = Child("local:file").apply {
+            title = "Same Song"
+            artist = "Same Artist"
+            album = "Same Album"
+            albumId = "album"
+            duration = 180
+        }
+        val server = Child("server-id").apply {
+            title = "Same Song"
+            artist = "Same Artist"
+            album = "Same Album"
+            albumId = "album"
+            duration = 182
+        }
+
+        val result = DownloadGrouping.compute(
+            Constants.DOWNLOAD_TYPE_TRACK,
+            Constants.DOWNLOAD_TYPE_TRACK,
+            null,
+            listOf(local, server, server),
+        )
+
+        assertEquals(listOf("server-id"), result.grouped.map { it.id })
+        assertEquals(listOf("server-id"), result.shuffling.map { it.id })
+    }
+
+    @Test
     fun albumView_groupsByAlbumId_skipsSongsWithoutAlbum_andCountsPerGroup() {
         val result = DownloadGrouping.compute(Constants.DOWNLOAD_TYPE_ALBUM, Constants.DOWNLOAD_TYPE_ALBUM, null, songs)
 

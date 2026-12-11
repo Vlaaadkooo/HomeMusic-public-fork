@@ -74,7 +74,8 @@ internal object CatalogFavorites {
     private val decisions = mutableMapOf<String, CatalogFavoriteDecision>()
     private var restoredAccount: String? = null
     private var restoredGeneration = -1L
-    private var scheduled = false
+    private var scheduleGeneration = 0L
+    @Volatile private var failures = 0
 
     private fun identity(): Pair<String, String>? {
         val user = Preferences.getUser()?.takeIf { it.isNotBlank() } ?: return null
@@ -106,17 +107,21 @@ internal object CatalogFavorites {
         return true
     }
 
+    /** Also the moment the server is back: a pending backoff does not hold back the commands then. */
     @Synchronized fun start() {
         val (account) = identity() ?: return
         restore(account)
+        failures = 0
         schedule(0)
     }
 
+    // A newer request replaces the pending one, so a start after the server answered is not kept waiting.
     @Synchronized private fun schedule(delay: Long) {
-        if (scheduled) return
-        scheduled = true
-        worker.schedule({ synchronized(this) { scheduled = false }; drain() }, delay, TimeUnit.MILLISECONDS)
+        val generation = ++scheduleGeneration
+        worker.schedule({ if (isScheduled(generation)) drain() }, delay, TimeUnit.MILLISECONDS)
     }
+
+    @Synchronized private fun isScheduled(generation: Long) = generation == scheduleGeneration
 
     fun flushNow() { start() }
 
@@ -126,9 +131,10 @@ internal object CatalogFavorites {
             val result = sender.step(account)
             val cmd = result.command
             when (result.outcome) {
-                CatalogCommandSender.Outcome.EMPTY -> return
-                CatalogCommandSender.Outcome.RETRY -> { schedule(30_000); return }
+                CatalogCommandSender.Outcome.EMPTY -> { failures = 0; return }
+                CatalogCommandSender.Outcome.RETRY -> { schedule(PlaySender.retryDelay(++failures)); return }
                 CatalogCommandSender.Outcome.ACCEPTED -> {
+                    failures = 0
                     checkNotNull(cmd)
                     HomeMusic.main.post {
                         if (identity()?.first == account) {

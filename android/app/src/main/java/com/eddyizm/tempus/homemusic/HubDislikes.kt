@@ -10,6 +10,7 @@ import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.media3.common.util.UnstableApi
 import com.eddyizm.tempus.R
 import com.eddyizm.tempus.subsonic.models.Child
+import com.eddyizm.tempus.subsonic.utils.CacheUtil
 import com.eddyizm.tempus.ui.activity.MainActivity
 import com.eddyizm.tempus.util.Constants
 import com.google.android.material.snackbar.Snackbar
@@ -106,14 +107,16 @@ object HubDislikes {
         skipIfPlaying(activity, id)
         var queued = false
         serial.execute {
-            try {
+            // no phone network or forced offline: the mark waits with the events, without a request that would time out
+            if (offline()) queued = true
+            else try {
                 HubClient.dislike(id, song.artist, song.title, context, HubPlays.client)
                 HubWave.onDisliked(id)
             } catch (e: Exception) {
                 Log.w(TAG, "dislike $id: ${e.message}")
                 queued = true
-                HubPlays.record(PlayEvent.of(PlayEvent.DISLIKE, id, HubPlays.client, System.currentTimeMillis(), context = context))
             }
+            if (queued) HubPlays.record(PlayEvent.of(PlayEvent.DISLIKE, id, HubPlays.client, System.currentTimeMillis(), context = context))
         }
         val view = activity.findViewById<View>(android.R.id.content) ?: return
         Snackbar.make(view, R.string.homemusic_disliked, Snackbar.LENGTH_LONG)
@@ -121,7 +124,7 @@ object HubDislikes {
             .setAction(R.string.homemusic_dislike_undo) {
                 serial.execute {
                     // a mark that is still waiting with the events is taken back there too, after it
-                    if (queued) undislikeLater(id)
+                    if (queued || offline()) undislikeLater(id)
                     else try {
                         HubClient.undislike(id, HubPlays.client)
                     } catch (e: Exception) {
@@ -144,6 +147,9 @@ object HubDislikes {
 
     private fun undislikeLater(id: String) =
         HubPlays.record(PlayEvent.of(PlayEvent.UNDISLIKE, id, HubPlays.client, System.currentTimeMillis()))
+
+    // Not NetworkUtil.isOffline(): that asks the music server, and the Hub may be reachable without it.
+    private fun offline() = HomeServerStatus.isForcedOffline() || !CacheUtil.isConnected()
 
     private fun skipIfPlaying(activity: MainActivity, id: String) {
         val future = activity.mediaBrowserListenableFuture ?: return

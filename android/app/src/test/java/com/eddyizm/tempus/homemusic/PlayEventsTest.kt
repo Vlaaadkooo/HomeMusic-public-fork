@@ -262,10 +262,64 @@ class PlayEventsTest {
     }
 
     @Test
-    fun aBatchTheHubRefusedIsKept() {
-        val store = storeWith(2)
-        assertEquals(30_000L, PlaySender(store, { PlaySender.Outcome.REFUSED }).flush())
-        assertEquals(2, store.size())
+    fun aRefusedBatchIsSplitSoOnlyTheRefusedEventIsKeptApartAndTheRestGoOn() {
+        val store = storeWith(3)
+        val sent = mutableListOf<String>()
+        val sender = PlaySender(store, { events ->
+            if (events.any { it.eventId == "e2" }) PlaySender.Outcome.REFUSED
+            else { sent += events.map { it.eventId }; PlaySender.Outcome.SENT }
+        })
+        assertEquals(PlaySender.CAPABILITY_RETRY_MS, sender.flush())
+        assertEquals(listOf("e1", "e3"), sent)
+        assertEquals("Hub refused the event (400)", store.head(3).single { it.eventId == "e2" }.rejected)
+        assertEquals(PlaySender.CAPABILITY_RETRY_MS, sender.flush())
+        assertEquals(listOf("e1", "e3"), sent)
+    }
+
+    @Test
+    fun aLongBacklogGoesOutInPausesOfFewBatches() {
+        val store = storeWith(21)
+        var calls = 0
+        val sender = PlaySender(store, { calls++; PlaySender.Outcome.SENT }, batch = 5)
+        assertEquals(PlaySender.PACE_MS, sender.flush())
+        assertEquals(4, calls)
+        assertEquals(1, store.size())
+        assertNull(sender.flush())
+        assertEquals(5, calls)
+        assertEquals(0, store.size())
+    }
+
+    @Test
+    fun aServerBackAfterAFailureIsAskedAtOnce() {
+        val store = storeWith(1)
+        val sender = PlaySender(store, { PlaySender.Outcome.RETRY })
+        assertEquals(PlaySender.FIRST_RETRY_MS, sender.flush())
+        assertEquals(60_000L, sender.flush())
+        sender.resetBackoff()
+        assertEquals(PlaySender.FIRST_RETRY_MS, sender.flush())
+    }
+
+    @Test
+    fun theNewestMarkOfATrackReplacesAnUnsentEarlierOneOnly() {
+        val store = PlayEventStore(tmp.root.resolve("dislikes.json"))
+        fun mark(id: String, kind: String, nd: String) = PlayEvent(id, PlayEvent.iso(0), kind, ndSongId = nd, client = "app/test")
+        store.add(mark("d1", PlayEvent.DISLIKE, "nd-1"))
+        store.add(mark("s1", "skip", "nd-1"))
+        store.add(mark("u1", PlayEvent.UNDISLIKE, "nd-1"))
+        store.add(mark("d2", PlayEvent.DISLIKE, "nd-1"))
+        store.add(mark("d3", PlayEvent.DISLIKE, "nd-2"))
+        assertEquals(listOf("s1", "d2", "d3"), store.head(10).map { it.eventId })
+    }
+
+    @Test
+    fun aSkipKeepsItsPositionAndTimeAcrossARestart() {
+        val file = tmp.root.resolve("skips.json")
+        PlayEventStore(file).add(PlayEvent.of("skip", "hub:dz:9", "app/test", 1_761_134_400_000,
+            positionMs = 42_250, durationMs = 180_000))
+        val again = PlayEventStore(file).head(1).single()
+        assertEquals(42.25, again.positionS!!, 0.0)
+        assertEquals("2025-10-22T12:00:00.000Z", again.ts)
+        assertEquals("dz:9", again.ref)
     }
 
     @Test

@@ -22,6 +22,7 @@ import com.bumptech.glide.signature.ObjectKey;
 import com.eddyizm.tempus.App;
 import com.eddyizm.tempus.R;
 import com.eddyizm.tempus.homemusic.HubTracks;
+import com.eddyizm.tempus.provider.AlbumArtContentProvider;
 import com.eddyizm.tempus.util.Preferences;
 import com.eddyizm.tempus.util.Util;
 import com.google.android.material.elevation.SurfaceColors;
@@ -83,6 +84,10 @@ public class CustomGlideRequest {
     }
 
     public static String createUrl(String item, int size) {
+        if (item != null && item.startsWith("ea_")) {
+            return AlbumArtContentProvider.contentUri(item).toString();
+        }
+
         // HomeMusic: a Hub catalog track carries its cover's own address.
         if (item != null && (item.startsWith("https://") || item.startsWith("http://"))) return item;
 
