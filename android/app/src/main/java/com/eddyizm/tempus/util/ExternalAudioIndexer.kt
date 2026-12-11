@@ -222,7 +222,7 @@ object ExternalAudioIndexer {
                 DocumentFile.fromSingleUri(context, uri)?.exists() == true
             }.getOrDefault(false)
             "file" -> uri.path?.let { File(it).exists() } == true
-            else -> true
+            else -> false
         }
     }
 
