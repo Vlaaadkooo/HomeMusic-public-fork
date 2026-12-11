@@ -65,6 +65,7 @@ public class SearchingRepository {
 
         Executors.newSingleThreadExecutor().execute(() -> {
             List<Child> allSongs = new ArrayList<>();
+            LinkedHashSet<String> seenSongIds = new LinkedHashSet<>();
             int offset = 0;
             int limit = 1000;
             boolean hasMore = true;
@@ -80,7 +81,9 @@ public class SearchingRepository {
                         SearchResult3 tmp = response.body().getSubsonicResponse().getSearchResult3();
                         if (tmp != null && tmp.getSongs() != null && !tmp.getSongs().isEmpty()) {
                             List<Child> fetchedSongs = tmp.getSongs();
-                            allSongs.addAll(fetchedSongs);
+                            for (Child song : fetchedSongs) {
+                                if (song != null && seenSongIds.add(song.getId())) allSongs.add(song);
+                            }
 
                             offset += fetchedSongs.size();
                             hasMore = fetchedSongs.size() == limit;
