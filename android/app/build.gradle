@@ -115,8 +115,8 @@ android {
             dimension = "default"
             applicationId = "app.homemusic.selfhost"
             // Own version line; -PhmVersionCode / -PhmVersionName override it for test builds.
-            versionCode Integer.parseInt((project.findProperty('hmVersionCode') ?: '7').toString())
-            versionName((project.findProperty('hmVersionName') ?: '1.0.5-fork').toString())
+            versionCode Integer.parseInt((project.findProperty('hmVersionCode') ?: '8').toString())
+            versionName((project.findProperty('hmVersionName') ?: '1.0.6-fork').toString())
             buildConfigField 'boolean', 'HOMEMUSIC', 'true'
             buildConfigField 'String', 'HUB_URL', homemusicUrl('hmHubUrl', 'hubUrl')
             buildConfigField 'String', 'HUB_LOCAL_URL', homemusicUrl('hmHubLocalUrl', 'hubLocalUrl')
