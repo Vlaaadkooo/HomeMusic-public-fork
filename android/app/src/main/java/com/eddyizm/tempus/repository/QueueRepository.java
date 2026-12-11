@@ -272,14 +272,6 @@ public class QueueRepository {
         });
     }
 
-    private boolean isMediaInQueue(List<Queue> queue, Child media) {
-        if (queue == null || media == null) return false;
-        return queue.stream().anyMatch(queueItem ->
-                queueItem != null && media.getId() != null &&
-                        queueItem.getId().equals(media.getId())
-        );
-    }
-
     public void insertAll(List<Child> toAdd, boolean reset, int afterIndex) {
         dbExecutor.execute(() -> {
             List<Queue> media = new ArrayList<>();
@@ -298,14 +290,9 @@ public class QueueRepository {
             }
 
             final List<Queue> finalMedia = media;
-            List<Child> toAddCopy = new ArrayList<>(toAdd);
-            List<Child> filteredToAdd = toAddCopy.stream()
-                    .filter(child -> !isMediaInQueue(finalMedia, child))
-                    .collect(Collectors.toList());
-
-            for (int i = 0; i < filteredToAdd.size(); i++) {
+            for (int i = 0; i < toAdd.size(); i++) {
                 int idx = insertionIndex + i;
-                Queue queueItem = new Queue(filteredToAdd.get(i));
+                Queue queueItem = new Queue(toAdd.get(i));
                 finalMedia.add(idx, queueItem);
             }
 
