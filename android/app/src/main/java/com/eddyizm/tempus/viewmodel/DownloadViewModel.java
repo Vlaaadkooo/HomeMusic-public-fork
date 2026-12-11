@@ -21,7 +21,6 @@ import com.eddyizm.tempus.util.Preferences;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 
 public class DownloadViewModel extends AndroidViewModel {
     private static final String TAG = "DownloadViewModel";
@@ -42,7 +41,7 @@ public class DownloadViewModel extends AndroidViewModel {
     }
 
     public LiveData<List<Child>> getDownloadedTracks(LifecycleOwner owner) {
-        downloadRepository.getLiveDownload().observe(owner, downloads -> downloadedTrackSample.postValue(downloads.stream().map(download -> (Child) download).collect(Collectors.toList())));
+        downloadRepository.getLiveDownload().observe(owner, downloads -> downloadedTrackSample.postValue(new ArrayList<Child>(downloads)));
         indexExternalFolder();
         return downloadedTrackSample;
     }

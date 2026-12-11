@@ -24,6 +24,13 @@ PRIVATE_SUFFIXES = {".jks", ".keystore", ".p12", ".pfx", ".pem", ".key", ".apk",
 EXAMPLE_NETWORKS = tuple(ipaddress.ip_network(net) for net in (
     "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32",
 ))
+# Unit tests classify LAN and Tailscale addresses, including the boundaries just outside
+# 10/8, 172.16/12, 192.168/16 and 100.64/10, so they need literals in these /8 blocks.
+# Only those blocks are allowed in test sources; production code and resources keep the strict check.
+TEST_SOURCE_PREFIXES = ("android/app/src/test/", "android/app/src/testHomemusic/")
+TEST_RANGE_NETWORKS = tuple(ipaddress.ip_network(net) for net in (
+    "10.0.0.0/8", "100.0.0.0/8", "172.0.0.0/8", "192.168.0.0/16",
+))
 URL = re.compile(r"https?://[^\s<>\"'`)]+")
 IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 EMAIL = re.compile(r"(?<![\w.+-])[\w.%+-]+@([\w.-]+\.[A-Za-z]{2,})")
@@ -42,6 +49,9 @@ def check_file(name: str, data: bytes) -> list[str]:
     if b"\0" in data[:8192]:
         return errors
     text = data.decode("utf-8", errors="replace")
+    networks = EXAMPLE_NETWORKS
+    if name.startswith(TEST_SOURCE_PREFIXES):
+        networks = EXAMPLE_NETWORKS + TEST_RANGE_NETWORKS
     if PRIVATE_KEY.search(text):
         errors.append("private key material")
     if PROFILE_PATH.search(text):
@@ -58,7 +68,7 @@ def check_file(name: str, data: bytes) -> list[str]:
             address = ipaddress.ip_address(match.group())
         except ValueError:
             continue
-        if not (address.is_loopback or address.is_unspecified or address.is_multicast) and not any(address in net for net in EXAMPLE_NETWORKS if address.version == net.version):
+        if not (address.is_loopback or address.is_unspecified or address.is_multicast) and not any(address in net for net in networks if address.version == net.version):
             errors.append("deployment IP; use a documentation address")
     for match in URL.finditer(text):
         try:
@@ -71,7 +81,7 @@ def check_file(name: str, data: bytes) -> list[str]:
                 address = ipaddress.ip_address(parsed.hostname)
             except ValueError:
                 continue
-            if not (address.is_loopback or address.is_unspecified or address.is_multicast) and not any(address in net for net in EXAMPLE_NETWORKS if address.version == net.version):
+            if not (address.is_loopback or address.is_unspecified or address.is_multicast) and not any(address in net for net in networks if address.version == net.version):
                 errors.append("deployment IP in a URL; use a documentation address")
         except ValueError:
             errors.append("malformed URL")

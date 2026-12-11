@@ -42,7 +42,7 @@ object LocalServers {
         return octets[0] == 10 || (octets[0] == 172 && octets[1] in 16..31) || (octets[0] == 192 && octets[1] == 168)
     }
 
-    /** A Tailscale address: the CGNAT range 100.64.0.0/10 that Tailscale hands out to its devices. */
+    /** A Tailscale address: the CGNAT range 100.64/10 that Tailscale hands out to its devices. */
     fun isTailscaleHost(input: String?): Boolean {
         val octets = ipv4(host(input) ?: return false) ?: return false
         return octets[0] == 100 && octets[1] in 64..127
@@ -53,7 +53,7 @@ object LocalServers {
 
     /**
      * The Navidrome address on the Tailscale network, as the app keeps it (port 4533 when none is written); null when
-     * [input] is empty or is not an address in 100.64.0.0/10.
+     * [input] is empty or is not an address in 100.64/10.
      */
     fun tailscale(input: String?): String? {
         if (input.isNullOrBlank()) return null

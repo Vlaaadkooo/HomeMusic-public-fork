@@ -1,6 +1,8 @@
 package com.eddyizm.tempus.ui.adapter;
 
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -17,18 +19,23 @@ import com.eddyizm.tempus.model.Download;
 import com.eddyizm.tempus.subsonic.models.Child;
 import com.eddyizm.tempus.util.Constants;
 import com.eddyizm.tempus.util.MusicUtil;
-import com.eddyizm.tempus.util.Util;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
-import java.util.stream.Collectors;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @UnstableApi
 public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHorizontalAdapter.ViewHolder> implements StandardViewTypeAdapter {
+    private static final ExecutorService GROUPING = Executors.newSingleThreadExecutor();
+
     private final ClickCallback click;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final AtomicInteger latestRequest = new AtomicInteger();
 
     private String view;
     private String filterKey;
@@ -37,6 +44,7 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
     private List<Child> songs;
     private List<Child> shuffling;
     private List<Child> grouped;
+    private Map<String, Integer> counts = Collections.emptyMap();
 
     private final java.util.Map<String, String> playlistCoverCache = new java.util.HashMap<>();
 
@@ -44,6 +52,7 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
         this.click = click;
         this.view = Constants.DOWNLOAD_TYPE_TRACK;
         this.songs = Collections.emptyList();
+        this.shuffling = Collections.emptyList();
         this.grouped = Collections.emptyList();
     }
 
@@ -83,16 +92,27 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
         return grouped.size();
     }
 
+    /** Groups the songs on a background thread; the result is applied on the main thread. */
     public void setItems(String view, String filterKey, String filterValue, List<Child> songs) {
-        this.view = filterValue != null ? view : filterKey;
-        this.filterKey = filterKey;
-        this.filterValue = filterValue;
+        String resolvedView = filterValue != null ? view : filterKey;
+        int request = latestRequest.incrementAndGet();
 
-        this.songs = songs;
-        this.grouped = groupSong(songs);
-        this.shuffling = shufflingSong(new ArrayList<>(songs));
+        GROUPING.execute(() -> {
+            DownloadGrouping.Result result = DownloadGrouping.compute(resolvedView, filterKey, filterValue, songs);
+            mainHandler.post(() -> {
+                if (request != latestRequest.get()) return;
 
-        notifyDataSetChanged();
+                this.view = resolvedView;
+                this.filterKey = filterKey;
+                this.filterValue = filterValue;
+                this.songs = songs;
+                this.grouped = result.grouped;
+                this.shuffling = result.shuffling;
+                this.counts = result.counts;
+
+                notifyDataSetChanged();
+            });
+        });
     }
 
     public Child getItem(int id) {
@@ -108,91 +128,8 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
         return position;
     }
 
-    private List<Child> groupSong(List<Child> songs) {
-        switch (view) {
-            case Constants.DOWNLOAD_TYPE_TRACK:
-                return filterSong(filterKey, filterValue, songs.stream().filter(song -> Objects.nonNull(song.getId())).filter(Util.distinctByKey(Child::getId)).collect(Collectors.toList()));
-            case Constants.DOWNLOAD_TYPE_ALBUM:
-                return filterSong(filterKey, filterValue, songs.stream().filter(song -> Objects.nonNull(song.getAlbumId())).filter(Util.distinctByKey(Child::getAlbumId)).collect(Collectors.toList()));
-            case Constants.DOWNLOAD_TYPE_ARTIST:
-                return filterSong(filterKey, filterValue, songs.stream().filter(song -> Objects.nonNull(song.getArtistId())).filter(Util.distinctByKey(Child::getArtistId)).sorted(Comparator.comparing(Child::getArtist, Comparator.nullsLast(Comparator.naturalOrder()))).collect(Collectors.toList()));
-            case Constants.DOWNLOAD_TYPE_GENRE:
-                return filterSong(filterKey, filterValue, songs.stream().filter(song -> Objects.nonNull(song.getGenre())).filter(Util.distinctByKey(Child::getGenre)).collect(Collectors.toList()));
-            case Constants.DOWNLOAD_TYPE_YEAR:
-                return filterSong(filterKey, filterValue, songs.stream().filter(song -> Objects.nonNull(song.getYear())).filter(Util.distinctByKey(Child::getYear)).collect(Collectors.toList()));
-            case Constants.DOWNLOAD_TYPE_PLAYLIST:
-                return filterSong(filterKey, filterValue, songs.stream()
-                        .filter(song -> song instanceof Download && ((Download) song).getPlaylistId() != null)
-                        .filter(Util.distinctByKey(song -> ((Download) song).getPlaylistId()))
-                        .collect(Collectors.toList()));
-        }
-
-        return Collections.emptyList();
-    }
-
-    private List<Child> filterSong(String filterKey, String filterValue, List<Child> songs) {
-        if (filterValue != null) {
-            switch (filterKey) {
-                case Constants.DOWNLOAD_TYPE_TRACK:
-                    return songs.stream().filter(child -> child.getId().equals(filterValue)).collect(Collectors.toList());
-                case Constants.DOWNLOAD_TYPE_ALBUM:
-                    return songs.stream().filter(child -> Objects.equals(child.getAlbumId(), filterValue)).collect(Collectors.toList());
-                case Constants.DOWNLOAD_TYPE_GENRE:
-                    return songs.stream().filter(child -> Objects.equals(child.getGenre(), filterValue)).collect(Collectors.toList());
-                case Constants.DOWNLOAD_TYPE_YEAR:
-                    return songs.stream().filter(child -> Objects.equals(child.getYear(), Integer.valueOf(filterValue))).collect(Collectors.toList());
-                case Constants.DOWNLOAD_TYPE_ARTIST:
-                    return songs.stream().filter(child -> Objects.equals(child.getArtistId(), filterValue)).collect(Collectors.toList());
-                case Constants.DOWNLOAD_TYPE_PLAYLIST:
-                    return songs.stream().filter(child -> child instanceof Download && Objects.equals(((Download) child).getPlaylistId(), filterValue)).collect(Collectors.toList());
-            }
-        }
-
-        return songs;
-    }
-
-    private List<Child> shufflingSong(List<Child> songs) {
-        if (filterValue == null) {
-            return songs;
-        }
-
-        switch (filterKey) {
-            case Constants.DOWNLOAD_TYPE_TRACK:
-                return songs.stream().filter(child -> child.getId().equals(filterValue)).collect(Collectors.toList());
-            case Constants.DOWNLOAD_TYPE_ALBUM:
-                return songs.stream().filter(child -> Objects.equals(child.getAlbumId(), filterValue)).collect(Collectors.toList());
-            case Constants.DOWNLOAD_TYPE_GENRE:
-                return songs.stream().filter(child -> Objects.equals(child.getGenre(), filterValue)).collect(Collectors.toList());
-            case Constants.DOWNLOAD_TYPE_YEAR:
-                return songs.stream().filter(child -> Objects.equals(child.getYear(), Integer.valueOf(filterValue))).collect(Collectors.toList());
-            case Constants.DOWNLOAD_TYPE_ARTIST:
-                return songs.stream().filter(child -> Objects.equals(child.getArtistId(), filterValue)).collect(Collectors.toList());
-            case Constants.DOWNLOAD_TYPE_PLAYLIST:
-                return songs.stream().filter(child -> child instanceof Download && Objects.equals(((Download) child).getPlaylistId(), filterValue)).collect(Collectors.toList());
-            default:
-                return songs;
-        }
-    }
-
-    private String countSong(String filterKey, String filterValue, List<Child> songs) {
-        if (filterValue != null) {
-            switch (filterKey) {
-                case Constants.DOWNLOAD_TYPE_TRACK:
-                    return String.valueOf(songs.stream().filter(child -> child.getId().equals(filterValue)).count());
-                case Constants.DOWNLOAD_TYPE_ALBUM:
-                    return String.valueOf(songs.stream().filter(child -> Objects.equals(child.getAlbumId(), filterValue)).count());
-                case Constants.DOWNLOAD_TYPE_GENRE:
-                    return String.valueOf(songs.stream().filter(child -> Objects.equals(child.getGenre(), filterValue)).count());
-                case Constants.DOWNLOAD_TYPE_YEAR:
-                    return String.valueOf(songs.stream().filter(child -> Objects.equals(child.getYear(), Integer.valueOf(filterValue))).count());
-                case Constants.DOWNLOAD_TYPE_ARTIST:
-                    return String.valueOf(songs.stream().filter(child -> Objects.equals(child.getArtistId(), filterValue)).count());
-                case Constants.DOWNLOAD_TYPE_PLAYLIST:
-                    return String.valueOf(songs.stream().filter(child -> child instanceof Download && Objects.equals(((Download) child).getPlaylistId(), filterValue)).count());
-            }
-        }
-
-        return "0";
+    private String countOf(String key) {
+        return String.valueOf(DownloadGrouping.countOf(counts, key));
     }
 
     private void initTrackLayout(ViewHolder holder, int position) {
@@ -261,7 +198,7 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
         Child song = grouped.get(position);
 
         holder.item.downloadedItemTitleTextView.setText(song.getAlbum());
-        holder.item.downloadedItemSubtitleTextView.setText(holder.itemView.getContext().getString(R.string.download_item_single_subtitle_formatter, countSong(Constants.DOWNLOAD_TYPE_ALBUM, song.getAlbumId(), songs)));
+        holder.item.downloadedItemSubtitleTextView.setText(holder.itemView.getContext().getString(R.string.download_item_single_subtitle_formatter, countOf(song.getAlbumId())));
         holder.item.downloadedItemPreTextView.setText(albumArtistOrArtist(song));
 
         CustomGlideRequest.Builder
@@ -284,7 +221,7 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
         Child song = grouped.get(position);
 
         holder.item.downloadedItemTitleTextView.setText(song.getArtist());
-        holder.item.downloadedItemSubtitleTextView.setText(holder.itemView.getContext().getString(R.string.download_item_single_subtitle_formatter, countSong(Constants.DOWNLOAD_TYPE_ARTIST, song.getArtistId(), songs)));
+        holder.item.downloadedItemSubtitleTextView.setText(holder.itemView.getContext().getString(R.string.download_item_single_subtitle_formatter, countOf(song.getArtistId())));
 
         CustomGlideRequest.Builder
                 .from(holder.itemView.getContext(), song.getCoverArtId(), CustomGlideRequest.ResourceType.Song)
@@ -300,7 +237,7 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
         Child song = grouped.get(position);
 
         holder.item.downloadedItemTitleTextView.setText(song.getGenre());
-        holder.item.downloadedItemSubtitleTextView.setText(holder.itemView.getContext().getString(R.string.download_item_single_subtitle_formatter, countSong(Constants.DOWNLOAD_TYPE_GENRE, song.getGenre(), songs)));
+        holder.item.downloadedItemSubtitleTextView.setText(holder.itemView.getContext().getString(R.string.download_item_single_subtitle_formatter, countOf(song.getGenre())));
 
         holder.item.itemCoverImageView.setVisibility(View.GONE);
         holder.item.downloadedItemMoreButton.setVisibility(View.VISIBLE);
@@ -311,7 +248,7 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
         Child song = grouped.get(position);
 
         holder.item.downloadedItemTitleTextView.setText(String.valueOf(song.getYear()));
-        holder.item.downloadedItemSubtitleTextView.setText(holder.itemView.getContext().getString(R.string.download_item_single_subtitle_formatter, countSong(Constants.DOWNLOAD_TYPE_YEAR, song.getYear().toString(), songs)));
+        holder.item.downloadedItemSubtitleTextView.setText(holder.itemView.getContext().getString(R.string.download_item_single_subtitle_formatter, countOf(song.getYear().toString())));
 
         holder.item.itemCoverImageView.setVisibility(View.GONE);
         holder.item.downloadedItemMoreButton.setVisibility(View.VISIBLE);
@@ -323,7 +260,7 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
         if (song instanceof Download) {
             Download download = (Download) song;
             holder.item.downloadedItemTitleTextView.setText(download.getPlaylistName());
-            holder.item.downloadedItemSubtitleTextView.setText(holder.itemView.getContext().getString(R.string.download_item_single_subtitle_formatter, countSong(Constants.DOWNLOAD_TYPE_PLAYLIST, download.getPlaylistId(), songs)));
+            holder.item.downloadedItemSubtitleTextView.setText(holder.itemView.getContext().getString(R.string.download_item_single_subtitle_formatter, countOf(download.getPlaylistId())));
 
             String playlistId = download.getPlaylistId();
             String coverArtId = playlistCoverCache.get(playlistId);
@@ -423,20 +360,20 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
                     filteredSongs.add(grouped.get(getBindingAdapterPosition()));
                     break;
                 case Constants.DOWNLOAD_TYPE_ALBUM:
-                    filteredSongs.addAll(filterSong(Constants.DOWNLOAD_TYPE_ALBUM, grouped.get(getBindingAdapterPosition()).getAlbumId(), songs));
+                    filteredSongs.addAll(DownloadGrouping.filter(Constants.DOWNLOAD_TYPE_ALBUM, grouped.get(getBindingAdapterPosition()).getAlbumId(), songs));
                     break;
                 case Constants.DOWNLOAD_TYPE_ARTIST:
-                    filteredSongs.addAll(filterSong(Constants.DOWNLOAD_TYPE_ARTIST, grouped.get(getBindingAdapterPosition()).getArtistId(), songs));
+                    filteredSongs.addAll(DownloadGrouping.filter(Constants.DOWNLOAD_TYPE_ARTIST, grouped.get(getBindingAdapterPosition()).getArtistId(), songs));
                     break;
                 case Constants.DOWNLOAD_TYPE_GENRE:
-                    filteredSongs.addAll(filterSong(Constants.DOWNLOAD_TYPE_GENRE, grouped.get(getBindingAdapterPosition()).getGenre(), songs));
+                    filteredSongs.addAll(DownloadGrouping.filter(Constants.DOWNLOAD_TYPE_GENRE, grouped.get(getBindingAdapterPosition()).getGenre(), songs));
                     break;
                 case Constants.DOWNLOAD_TYPE_YEAR:
-                    filteredSongs.addAll(filterSong(Constants.DOWNLOAD_TYPE_YEAR, grouped.get(getBindingAdapterPosition()).getYear().toString(), songs));
+                    filteredSongs.addAll(DownloadGrouping.filter(Constants.DOWNLOAD_TYPE_YEAR, grouped.get(getBindingAdapterPosition()).getYear().toString(), songs));
                     break;
                 case Constants.DOWNLOAD_TYPE_PLAYLIST:
                     if (grouped.get(getBindingAdapterPosition()) instanceof Download) {
-                        filteredSongs.addAll(filterSong(Constants.DOWNLOAD_TYPE_PLAYLIST, ((Download) grouped.get(getBindingAdapterPosition())).getPlaylistId(), songs));
+                        filteredSongs.addAll(DownloadGrouping.filter(Constants.DOWNLOAD_TYPE_PLAYLIST, ((Download) grouped.get(getBindingAdapterPosition())).getPlaylistId(), songs));
                     }
                     break;
             }

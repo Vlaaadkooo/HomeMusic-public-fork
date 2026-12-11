@@ -90,7 +90,7 @@ public class MappingUtil {
             Download downloaded = getCachedDownloads().get(media.getId());
             Child effective = downloaded != null ? downloaded : media;
 
-            Uri uri = getUri(media);
+            Uri uri = getUri(media, downloaded);
             String coverArtId = effective.getCoverArtId();
             Uri artworkUri = null;
 
@@ -523,19 +523,13 @@ public class MappingUtil {
         return map;
     }
 
-    private static Map<String, String> getDownloadUris() {
-        Map<String, Download> downloads = getCachedDownloads();
-        Map<String, String> uris = new HashMap<>();
-        for (Map.Entry<String, Download> entry : downloads.entrySet()) {
-            if (entry.getValue().getDownloadUri() != null && !entry.getValue().getDownloadUri().isEmpty()) {
-                uris.put(entry.getKey(), entry.getValue().getDownloadUri());
-            }
-        }
-        return uris;
+    public static String localDownloadUri(Download download) {
+        String uri = download != null ? download.getDownloadUri() : null;
+        return uri != null && !uri.isEmpty() ? uri : null;
     }
 
-    private static Uri getUri(Child media) {
-        String localUri = getDownloadUris().get(media.getId());
+    private static Uri getUri(Child media, Download downloaded) {
+        String localUri = localDownloadUri(downloaded);
         if (localUri != null) {
             return Uri.parse(localUri);
         }
