@@ -125,6 +125,10 @@
     <string name="download_title_section">Downloads</string>
     <string name="download_refresh_no_directory">Set a download folder to refresh your downloads.</string>
     <string name="download_refresh_no_changes">No missing downloads found.</string>
+    <plurals name="download_refresh_added">
+        <item quantity="one">Added %d download from the folder.</item>
+        <item quantity="other">Added %d downloads from the folder.</item>
+    </plurals>
     <plurals name="download_refresh_removed">
         <item quantity="one">Removed %d missing download.</item>
         <item quantity="other">Removed %d missing downloads.</item>

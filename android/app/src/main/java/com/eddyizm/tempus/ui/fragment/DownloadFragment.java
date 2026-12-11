@@ -46,6 +46,7 @@ import android.app.Activity;
 import android.net.Uri;
 import android.widget.Toast;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -166,24 +167,11 @@ public class DownloadFragment extends Fragment implements ClickCallback {
 
         setupShuffleButton();
 
-        downloadViewModel.getRefreshResult().observe(getViewLifecycleOwner(), count -> {
-            if (count == null || bind == null) {
+        downloadViewModel.getRefreshResult().observe(getViewLifecycleOwner(), outcome -> {
+            if (outcome == null || bind == null) {
                 return;
             }
-
-            if (count == -1) {
-                Toast.makeText(requireContext(), R.string.download_refresh_no_directory, Toast.LENGTH_SHORT).show();
-            } else if (count == DownloadViewModel.REFRESH_FAILED) {
-                Toast.makeText(requireContext(), R.string.download_refresh_failed, Toast.LENGTH_SHORT).show();
-            } else if (count == 0) {
-                Toast.makeText(requireContext(), R.string.download_refresh_no_changes, Toast.LENGTH_SHORT).show();
-            } else {
-                Toast.makeText(
-                        requireContext(),
-                        getResources().getQuantityString(R.plurals.download_refresh_removed, count, count),
-                        Toast.LENGTH_SHORT
-                ).show();
-            }
+            showRefreshOutcome(outcome);
         });
 
         bind.downloadedGroupByImageView.setOnClickListener(view -> showPopupMenu(view, R.menu.download_popup_menu));
@@ -223,6 +211,27 @@ public class DownloadFragment extends Fragment implements ClickCallback {
         }
 
         bind.downloadProgressStatus.setText(describeScreenStatus(status));
+    }
+
+    private void showRefreshOutcome(DownloadViewModel.RefreshOutcome outcome) {
+        if (outcome.status == DownloadViewModel.RefreshOutcome.NO_DIRECTORY) {
+            Toast.makeText(requireContext(), R.string.download_refresh_no_directory, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (outcome.status == DownloadViewModel.RefreshOutcome.FAILED) {
+            Toast.makeText(requireContext(), R.string.download_refresh_failed, Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        List<String> parts = new ArrayList<>();
+        if (outcome.added > 0) {
+            parts.add(getResources().getQuantityString(R.plurals.download_refresh_added, outcome.added, outcome.added));
+        }
+        if (outcome.removed > 0) {
+            parts.add(getResources().getQuantityString(R.plurals.download_refresh_removed, outcome.removed, outcome.removed));
+        }
+        String message = parts.isEmpty() ? getString(R.string.download_refresh_no_changes) : String.join("\n", parts);
+        Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show();
     }
 
     private void setRefreshButtonBusy(boolean busy) {

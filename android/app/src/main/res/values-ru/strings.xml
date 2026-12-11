@@ -124,6 +124,12 @@
     <string name="download_title_section">Загрузки</string>
     <string name="download_refresh_no_directory">Укажите папку для обновления списка.</string>
     <string name="download_refresh_no_changes">Отсутствующих файлов нет.</string>
+    <plurals name="download_refresh_added">
+        <item quantity="one">Добавлена %d загрузка из папки.</item>
+        <item quantity="few">Добавлены %d загрузки из папки.</item>
+        <item quantity="many">Добавлено %d загрузок из папки.</item>
+        <item quantity="other">Добавлено %d загрузок из папки.</item>
+    </plurals>
     <plurals name="download_refresh_removed">
         <item quantity="one">Удалена %d отсутствующая загрузка.</item>
         <item quantity="few">Удалено %d отсутствующие загрузки.</item>

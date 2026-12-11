@@ -25,23 +25,25 @@ object ExternalAudioIndexer {
         "opus", "wav", "wma",
     )
 
+    /** Returns how many files got a new library row; files that were already indexed do not count. */
     @JvmStatic
     @Synchronized
-    fun index(context: Context, treeUri: String) {
+    fun index(context: Context, treeUri: String): Int {
         val appContext = context.applicationContext
         val directory = runCatching {
             DocumentFile.fromTreeUri(appContext, Uri.parse(treeUri))
-        }.getOrNull() ?: return
-        if (!directory.canRead()) return
+        }.getOrNull() ?: return 0
+        if (!directory.canRead()) return 0
 
         val database = AppDatabase.getInstance()
         val dao = database.downloadDao()
         val pendingMatches = mutableListOf<Pair<Download, IndexedAudioMetadata>>()
         val files = ArrayList<IndexedFile>()
         val indexedUris = HashSet<String>()
+        var newRows = 0
 
-        for (file in runCatching { directory.listFiles().toList() }.getOrDefault(emptyList())) {
-            if (file == null || file.isDirectory || !file.exists()) continue
+        for (file in ExternalAudioFiles.files(directory)) {
+            if (!file.exists()) continue
             val name = file.name ?: continue
             if (!isAudioFile(file, name)) continue
             val uri = file.uri.toString()
@@ -97,6 +99,7 @@ object ExternalAudioIndexer {
                             existing
                         }
                     } else {
+                        newRows++
                         localDownload(uri, file, name, metadata).also(dao::insert)
                     }
                     if (existing != null) dao.deleteByDownloadUriExceptId(uri, record.id)
@@ -142,6 +145,7 @@ object ExternalAudioIndexer {
             matchesAdded++
         }
         if (matchesAdded > 0) ExternalAudioReader.refreshCacheAsync()
+        return newRows
     }
 
     private fun matchCandidate(child: Child): AudioMatchCandidate? {

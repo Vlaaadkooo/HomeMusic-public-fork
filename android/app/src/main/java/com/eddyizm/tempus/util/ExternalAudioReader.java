@@ -212,8 +212,7 @@ public class ExternalAudioReader {
         Map<String, DocumentFile> newEntries = new HashMap<>();
         Set<String> ambiguousKeys = new HashSet<>();
 
-        for (DocumentFile file : directory.listFiles()) {
-            if (file == null || file.isDirectory()) continue;
+        for (DocumentFile file : ExternalAudioFiles.files(directory)) {
             String existing = file.getName();
             if (existing == null) continue;
 

@@ -39,7 +39,22 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @UnstableApi
 public class DownloadViewModel extends AndroidViewModel {
     private static final String TAG = "DownloadViewModel";
-    public static final int REFRESH_FAILED = -2;
+    /** What a folder refresh did: rows added from the folder and rows removed because their file is gone. */
+    public static final class RefreshOutcome {
+        public static final int OK = 0;
+        public static final int NO_DIRECTORY = 1;
+        public static final int FAILED = 2;
+
+        public final int status;
+        public final int added;
+        public final int removed;
+
+        RefreshOutcome(int status, int added, int removed) {
+            this.status = status;
+            this.added = added;
+            this.removed = removed;
+        }
+    }
 
     private final DownloadRepository downloadRepository;
     private final ExecutorService backgroundExecutor = Executors.newSingleThreadExecutor(runnable -> {
@@ -58,7 +73,7 @@ public class DownloadViewModel extends AndroidViewModel {
      * that snapshot was not ready was dropped silently.
      */
     private final MediatorLiveData<DownloadScreenContent> screenContent = new MediatorLiveData<>();
-    private final MutableLiveData<Integer> refreshResult = new MutableLiveData<>();
+    private final MutableLiveData<RefreshOutcome> refreshResult = new MutableLiveData<>();
     private final MutableLiveData<DownloadScreenStatus> screenStatus =
             new MutableLiveData<>(DownloadScreenStatus.idle());
     private volatile String indexedExternalUri;
@@ -115,7 +130,7 @@ public class DownloadViewModel extends AndroidViewModel {
         return viewStack;
     }
 
-    public LiveData<Integer> getRefreshResult() {
+    public LiveData<RefreshOutcome> getRefreshResult() {
         return refreshResult;
     }
 
@@ -191,14 +206,15 @@ public class DownloadViewModel extends AndroidViewModel {
 
         publishScreenStatus();
         backgroundExecutor.execute(() -> {
+            String directoryUri = Preferences.getDownloadDirectoryUri();
+            int added = 0;
             try {
-                String directoryUri = Preferences.getDownloadDirectoryUri();
                 if (directoryUri != null) {
-                    ExternalAudioIndexer.index(getApplication(), directoryUri);
+                    added = ExternalAudioIndexer.index(getApplication(), directoryUri);
                 }
                 List<Download> downloads = downloadRepository.getAllDownloads();
                 if (downloads == null || downloads.isEmpty()) {
-                    refreshResult.postValue(directoryUri == null ? -1 : 0);
+                    refreshResult.postValue(outcome(directoryUri, added, 0));
                     return;
                 }
 
@@ -250,18 +266,25 @@ public class DownloadViewModel extends AndroidViewModel {
 
                     downloadRepository.delete(ids);
                     ExternalAudioReader.refreshCache();
-                    refreshResult.postValue(ids.size());
+                    refreshResult.postValue(outcome(directoryUri, added, ids.size()));
                 } else {
-                    refreshResult.postValue(directoryUri == null ? -1 : 0);
+                    refreshResult.postValue(outcome(directoryUri, added, 0));
                 }
             } catch (Exception exception) {
                 Log.w(TAG, "Refreshing downloads failed", exception);
-                refreshResult.postValue(REFRESH_FAILED);
+                refreshResult.postValue(new RefreshOutcome(RefreshOutcome.FAILED, 0, 0));
             } finally {
                 refreshing.set(false);
                 publishScreenStatus();
             }
         });
+    }
+
+    private static RefreshOutcome outcome(String directoryUri, int added, int removed) {
+        int status = directoryUri == null && added == 0 && removed == 0
+                ? RefreshOutcome.NO_DIRECTORY
+                : RefreshOutcome.OK;
+        return new RefreshOutcome(status, added, removed);
     }
 
     private void publishScreenStatus() {
