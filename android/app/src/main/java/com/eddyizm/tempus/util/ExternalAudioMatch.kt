@@ -204,3 +204,32 @@ object ExternalAudioMatch {
         val durationDifference: Int,
     )
 }
+
+/**
+ * Library songs bucketed by their normalized title. A folder refresh checks every new file against
+ * the whole downloaded library; bucketing keeps that to the songs that can match at all, instead of
+ * copying the full library into a fresh list for each file. [candidatesFor] returns exactly the
+ * candidates [ExternalAudioMatch.findUniqueMatch] would keep for that title.
+ */
+class AudioMatchCandidateIndex {
+    private val keyById = HashMap<String, String>()
+    private val byTitle = HashMap<String, LinkedHashMap<String, AudioMatchCandidate>>()
+
+    fun put(candidate: AudioMatchCandidate) {
+        if (candidate.id.isBlank()) return
+        val key = ExternalAudioMatch.normalize(candidate.title)
+        val previous = keyById.put(candidate.id, key)
+        if (previous != null && previous != key) {
+            val bucket = byTitle[previous]
+            bucket?.remove(candidate.id)
+            if (bucket != null && bucket.isEmpty()) byTitle.remove(previous)
+        }
+        byTitle.getOrPut(key) { LinkedHashMap() }[candidate.id] = candidate
+    }
+
+    fun candidatesFor(title: String?): List<AudioMatchCandidate> {
+        val key = ExternalAudioMatch.normalize(title)
+        if (key.isEmpty()) return emptyList()
+        return byTitle[key]?.values?.toList().orEmpty()
+    }
+}

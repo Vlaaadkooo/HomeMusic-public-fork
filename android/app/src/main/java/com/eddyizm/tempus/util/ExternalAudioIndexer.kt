@@ -13,7 +13,6 @@ import com.eddyizm.tempus.subsonic.models.Child
 import retrofit2.Response
 import java.io.File
 import java.io.IOException
-import java.util.LinkedHashMap
 import java.util.Locale
 
 /**
@@ -35,10 +34,11 @@ object ExternalAudioIndexer {
         }.getOrNull() ?: return
         if (!directory.canRead()) return
 
-        val dao = AppDatabase.getInstance().downloadDao()
+        val database = AppDatabase.getInstance()
+        val dao = database.downloadDao()
         val pendingMatches = mutableListOf<Pair<Download, IndexedAudioMetadata>>()
+        val files = ArrayList<IndexedFile>()
         val indexedUris = HashSet<String>()
-        var matchesAdded = 0
 
         for (file in runCatching { directory.listFiles().toList() }.getOrDefault(emptyList())) {
             if (file == null || file.isDirectory || !file.exists()) continue
@@ -46,70 +46,87 @@ object ExternalAudioIndexer {
             if (!isAudioFile(file, name)) continue
             val uri = file.uri.toString()
             if (!indexedUris.add(uri)) continue
+            files += IndexedFile(file, name, uri)
+        }
 
-            val metadata = readMetadata(appContext, file.uri, name)
-            val recordsForUri = runCatching { dao.getAllByDownloadUri(uri) }.getOrDefault(emptyList())
-            // A URI is one physical file. Repair legacy duplicate rows for it, preferring the
-            // library ID so a local: row and its matched server row cannot both be displayed.
-            val existing = recordsForUri.firstOrNull { !it.id.startsWith(LOCAL_ID_PREFIX) }
-                ?: recordsForUri.firstOrNull()
-            val record = if (existing != null) {
-                if (existing.id.startsWith(LOCAL_ID_PREFIX)) {
-                    localDownload(uri, file, name, metadata).also {
-                        it.playlistId = existing.playlistId
-                        it.playlistName = existing.playlistName
-                        if (it.coverArtId.isNullOrBlank()) it.coverArtId = existing.coverArtId
-                        if (it.title.isNullOrBlank()) it.title = existing.title
-                        if (it.artist.isNullOrBlank()) it.artist = existing.artist
-                        if (it.album.isNullOrBlank()) it.album = existing.album
-                        dao.insert(it)
+        // Rows are written in batches: each committed write re-runs the Downloads screen's live query
+        // over the whole table, so one transaction per batch instead of one per file keeps that bounded.
+        for (batch in files.chunked(FILE_BATCH)) {
+            val scanned = batch.map { indexed ->
+                val recordsForUri = runCatching { dao.getAllByDownloadUri(indexed.uri) }.getOrDefault(emptyList())
+                // A URI is one physical file. Repair legacy duplicate rows for it, preferring the
+                // library ID so a local: row and its matched server row cannot both be displayed.
+                val existing = recordsForUri.firstOrNull { !it.id.startsWith(LOCAL_ID_PREFIX) }
+                    ?: recordsForUri.firstOrNull()
+                // An existing library row keeps its artwork, so its embedded picture is not decoded again.
+                val needsCover = existing == null ||
+                    existing.id.startsWith(LOCAL_ID_PREFIX) ||
+                    existing.coverArtId.isNullOrBlank()
+                ScannedFile(
+                    indexed,
+                    existing,
+                    readMetadata(appContext, indexed.file.uri, indexed.name, needsCover),
+                )
+            }
+
+            database.runInTransaction(Runnable {
+                for ((indexed, existing, metadata) in scanned) {
+                    val file = indexed.file
+                    val name = indexed.name
+                    val uri = indexed.uri
+                    val record = if (existing != null) {
+                        if (existing.id.startsWith(LOCAL_ID_PREFIX)) {
+                            localDownload(uri, file, name, metadata).also {
+                                it.playlistId = existing.playlistId
+                                it.playlistName = existing.playlistName
+                                if (it.coverArtId.isNullOrBlank()) it.coverArtId = existing.coverArtId
+                                if (it.title.isNullOrBlank()) it.title = existing.title
+                                if (it.artist.isNullOrBlank()) it.artist = existing.artist
+                                if (it.album.isNullOrBlank()) it.album = existing.album
+                                dao.insert(it)
+                            }
+                        } else {
+                            existing.coverArtId = ExternalAudioMatch.preferredCoverArtId(
+                                existing.coverArtId,
+                                existing.coverArtId,
+                                metadata.embeddedCoverArtId,
+                            )
+                            if (existing.downloadState != 1) existing.downloadState = 1
+                            if (existing.downloadUri.isNullOrBlank()) existing.downloadUri = uri
+                            dao.insert(existing)
+                            existing
+                        }
+                    } else {
+                        localDownload(uri, file, name, metadata).also(dao::insert)
                     }
-                } else {
-                    existing.coverArtId = ExternalAudioMatch.preferredCoverArtId(
-                        existing.coverArtId,
-                        existing.coverArtId,
-                        metadata.embeddedCoverArtId,
-                    )
-                    if (existing.downloadState != 1) existing.downloadState = 1
-                    if (existing.downloadUri.isNullOrBlank()) existing.downloadUri = uri
-                    dao.insert(existing)
-                    existing
-                }
-            } else {
-                localDownload(uri, file, name, metadata).also(dao::insert)
-            }
-            if (existing != null) dao.deleteByDownloadUriExceptId(uri, record.id)
+                    if (existing != null) dao.deleteByDownloadUriExceptId(uri, record.id)
 
-            if (record.id.startsWith(LOCAL_ID_PREFIX)) {
-                pendingMatches += record to metadata
-            }
+                    if (record.id.startsWith(LOCAL_ID_PREFIX)) {
+                        pendingMatches += record to metadata
+                    }
+                }
+            })
         }
 
         // Local rows are committed before any network call, so «Скачанное» works offline.
         ExternalAudioReader.refreshCacheAsync()
-        val downloadedById = LinkedHashMap<String, Download>()
-        val roomCandidates = LinkedHashMap<String, AudioMatchCandidate>()
+        var matchesAdded = 0
+        val roomIndex = AudioMatchCandidateIndex()
         runCatching { dao.getAllSync() }.getOrDefault(emptyList())
             .filterNot { it.id.startsWith(LOCAL_ID_PREFIX) }
-            .forEach { row ->
-                downloadedById[row.id] = row
-                matchCandidate(row)?.let { roomCandidates[it.id] = it }
-            }
+            .forEach { row -> matchCandidate(row)?.let(roomIndex::put) }
         for ((localRecord, metadata) in pendingMatches) {
             val title = metadata.tags.title?.takeIf(String::isNotBlank) ?: continue
             val serverSongs = if (NetworkUtil.isOffline()) emptyList() else searchLibrary(title).orEmpty()
-            val candidatesById = LinkedHashMap<String, AudioMatchCandidate>()
-            serverSongs.mapNotNull(::matchCandidate).forEach { candidatesById[it.id] = it }
-            roomCandidates.values.forEach { candidatesById.putIfAbsent(it.id, it) }
             val match = ExternalAudioMatch.findUniqueMatch(
                 metadata.tags,
-                candidatesById.values.toList(),
+                serverSongs.mapNotNull(::matchCandidate) + roomIndex.candidatesFor(title),
             ) ?: continue
 
-            val matchedChild = serverSongs.firstOrNull { it.id == match.id }
-                ?: downloadedById[match.id]
-                ?: continue
             val existingMatch = runCatching { dao.getOne(match.id) }.getOrNull()
+            val matchedChild = serverSongs.firstOrNull { it.id == match.id }
+                ?: existingMatch
+                ?: continue
             val keepUri = existingMatch?.downloadUri
                 ?.takeIf { hasAvailableLocalUri(appContext, it) }
                 ?: localRecord.downloadUri
@@ -119,8 +136,7 @@ object ExternalAudioIndexer {
                 keepUri,
                 metadata.embeddedCoverArtId,
             ).also(dao::insert)
-            downloadedById[merged.id] = merged
-            matchCandidate(merged)?.let { roomCandidates[it.id] = it }
+            matchCandidate(merged)?.let(roomIndex::put)
             // Do not show the same track twice when the library already had a Room row.
             dao.deleteByIdAndUri(localRecord.id, localRecord.downloadUri.orEmpty())
             matchesAdded++
@@ -165,7 +181,7 @@ object ExternalAudioIndexer {
         }
     }
 
-    private fun readMetadata(context: Context, uri: Uri, name: String): IndexedAudioMetadata {
+    private fun readMetadata(context: Context, uri: Uri, name: String, withCover: Boolean): IndexedAudioMetadata {
         val fallback = ExternalAudioMatch.fromFileName(name)
         val retriever = MediaMetadataRetriever()
         return try {
@@ -180,7 +196,7 @@ object ExternalAudioIndexer {
                     album = value(MediaMetadataRetriever.METADATA_KEY_ALBUM) ?: fallback.album,
                     durationSeconds = durationSeconds,
                 ),
-                embeddedCoverArtId = runCatching {
+                embeddedCoverArtId = if (!withCover) null else runCatching {
                     ExternalAudioArtwork.store(context, retriever.embeddedPicture)
                 }.getOrNull(),
             )
@@ -227,6 +243,20 @@ object ExternalAudioIndexer {
     }
 
     private const val LOCAL_ID_PREFIX = "local:"
+
+    private const val FILE_BATCH = 25
+
+    private data class IndexedFile(
+        val file: DocumentFile,
+        val name: String,
+        val uri: String,
+    )
+
+    private data class ScannedFile(
+        val indexed: IndexedFile,
+        val existing: Download?,
+        val metadata: IndexedAudioMetadata,
+    )
 
     private data class IndexedAudioMetadata(
         val tags: AudioMatchMetadata,
