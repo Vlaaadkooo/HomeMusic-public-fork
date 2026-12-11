@@ -42,6 +42,8 @@ public final class DownloadProgressState {
     @GuardedBy("lock") private long lastBytesTotal = 0;
     @GuardedBy("lock") private long lastSampleMs = 0;
     @GuardedBy("lock") private float currentSpeedBytesPerSec = 0f;
+    @GuardedBy("lock") private long currentTrackBytes = 0;
+    @GuardedBy("lock") private long currentTrackTotalBytes = -1;
 
     private volatile String currentTrackTitle = null;
 
@@ -83,7 +85,8 @@ public final class DownloadProgressState {
         synchronized (lock) {
             lastBytesTotal = 0;
             lastSampleMs = SystemClock.elapsedRealtime();
-            currentSpeedBytesPerSec = 0f;
+            currentTrackBytes = 0;
+            currentTrackTotalBytes = -1;
         }
     }
 
@@ -122,14 +125,27 @@ public final class DownloadProgressState {
      * Updates speed and refreshes the progress notification (throttled internally).
      */
     public void reportBytesProgress(Context context, long bytesDownloadedSoFar) {
+        reportBytesProgress(context, bytesDownloadedSoFar, -1L);
+    }
+
+    /**
+     * Same as {@link #reportBytesProgress(Context, long)}, plus the current track's total size
+     * (or a value {@code <= 0} if unknown) so the overall percent can include byte progress.
+     */
+    public void reportBytesProgress(Context context, long bytesDownloadedSoFar, long trackTotalBytes) {
         synchronized (lock) {
             long now = SystemClock.elapsedRealtime();
-            long elapsed = now - lastSampleMs;
-            if (elapsed >= 500) {
-                currentSpeedBytesPerSec = (bytesDownloadedSoFar - lastBytesTotal) * 1000f / elapsed;
+            currentTrackBytes = bytesDownloadedSoFar;
+            currentTrackTotalBytes = trackTotalBytes;
+            if (lastSampleMs == 0) {
+                lastBytesTotal = bytesDownloadedSoFar;
+                lastSampleMs = now;
+            } else if (DownloadProgressMath.isSampleDue(lastSampleMs, now)) {
+                currentSpeedBytesPerSec = DownloadProgressMath.speedBytesPerSec(
+                        lastBytesTotal, lastSampleMs, bytesDownloadedSoFar, now, currentSpeedBytesPerSec);
+                lastBytesTotal = bytesDownloadedSoFar;
+                lastSampleMs = now;
             }
-            lastBytesTotal = bytesDownloadedSoFar;
-            lastSampleMs = now;
             postProgressNotification(context.getApplicationContext());
         }
     }
@@ -157,11 +173,14 @@ public final class DownloadProgressState {
                 : context.getString(R.string.notification_downloading);
 
         String contentText;
+        int percent = 0;
         if (total > 0) {
+            percent = DownloadProgressMath.trackPercent(doneCount, total, currentTrackBytes, currentTrackTotalBytes);
             contentText = context.getString(R.string.notification_download_progress_format, doneCount, total);
-            contentText += currentSpeedBytesPerSec > 0f
-                    ? " • " + formatSpeed(currentSpeedBytesPerSec)
-                    : " • ? KB/s";
+            contentText += " • " + percent + "%";
+            if (currentSpeedBytesPerSec > 0f) {
+                contentText += " • " + formatSpeed(currentSpeedBytesPerSec);
+            }
         } else {
             contentText = context.getString(R.string.notification_processing);
         }
@@ -170,7 +189,7 @@ public final class DownloadProgressState {
                 .setContentTitle(contentTitle)
                 .setContentText(contentText)
                 .setSmallIcon(R.drawable.ic_download)
-                .setProgress(total, doneCount, false)
+                .setProgress(100, percent, false)
                 .setOngoing(true)
                 .setSilent(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -235,6 +254,8 @@ public final class DownloadProgressState {
         lastBytesTotal = 0;
         lastSampleMs = SystemClock.elapsedRealtime();
         currentSpeedBytesPerSec = 0f;
+        currentTrackBytes = 0;
+        currentTrackTotalBytes = -1;
         currentTrackTitle = null;
     }
 

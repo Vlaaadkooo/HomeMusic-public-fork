@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.scheduler.Scheduler;
 import com.eddyizm.tempus.R;
 import com.eddyizm.tempus.util.DownloadUtil;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
@@ -41,6 +42,16 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
     // Stable batch counters — updated by TerminalStateNotificationHelper, read by getForegroundNotification
     static volatile int batchMaxTotal = 0;
     static volatile int batchCompletedCount = 0;
+
+    // Speed sampling baseline — guarded by SPEED_LOCK, sampled from both listener and service threads
+    private static final Object SPEED_LOCK = new Object();
+    private static long speedSampleBytes = 0;
+    private static long speedSampleMs = 0;
+
+    // Bytes and size of each manual download of the batch, at their largest seen. Media3 drops a finished download
+    // from the active list, so summing only that list fell back to zero at every track change; these keep counting.
+    private static final ConcurrentHashMap<String, Long> batchBytesById = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Long> batchLengthById = new ConcurrentHashMap<>();
 
     // Cache: mediaId → track title, populated lazily in TerminalStateNotificationHelper
     private static final ConcurrentHashMap<String, String> trackTitlesCache = new ConcurrentHashMap<>();
@@ -101,6 +112,9 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
 
         int total = Math.max(batchMaxTotal, manual.size());
         int completed = batchCompletedCount;
+        long downloadedBytes = recordBatchProgress(manual);
+        long totalBytes = DownloadProgressMath.sumLengths(batchLengthById.values());
+        sampleSpeed(downloadedBytes);
 
         // Find the currently downloading (or next queued) track title from cache
         String currentTrack = null;
@@ -124,12 +138,16 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
                 : getString(R.string.notification_downloading);
 
         String contentText;
+        int percent = 0;
         if (total > 0) {
             int currentIndex = Math.min(completed + 1, total);
+            percent = DownloadProgressMath.bytePercent(downloadedBytes, totalBytes, completed, total);
             contentText = getString(R.string.notification_download_progress_format, currentIndex, total);
-            contentText += currentSpeedBytesPerSec > 0f
-                    ? " • " + formatSpeed(currentSpeedBytesPerSec)
-                    : " • ? KB/s";
+            contentText += " • " + percent + "%";
+            float speed = currentSpeedBytesPerSec;
+            if (speed > 0f) {
+                contentText += " • " + formatSpeed(speed);
+            }
         } else {
             contentText = getString(R.string.notification_downloading_progress);
         }
@@ -138,12 +156,57 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
                 .setContentTitle(contentTitle)
                 .setContentText(contentText)
                 .setSmallIcon(R.drawable.ic_download)
-                .setProgress(total, completed, /* indeterminate= */ false)
+                .setProgress(100, percent, /* indeterminate= */ false)
                 .setOngoing(true)
                 .setSilent(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setOnlyAlertOnce(true)
                 .build();
+    }
+
+    /**
+     * Updates {@link #currentSpeedBytesPerSec} from a byte counter sample. Samples closer than
+     * the minimum window are ignored, and the last non-zero speed is kept between samples.
+     */
+    static void sampleSpeed(long downloadedBytes) {
+        synchronized (SPEED_LOCK) {
+            long now = SystemClock.elapsedRealtime();
+            if (speedSampleMs == 0) {
+                speedSampleBytes = downloadedBytes;
+                speedSampleMs = now;
+                return;
+            }
+            if (!DownloadProgressMath.isSampleDue(speedSampleMs, now)) {
+                return;
+            }
+            currentSpeedBytesPerSec = DownloadProgressMath.speedBytesPerSec(
+                    speedSampleBytes, speedSampleMs, downloadedBytes, now, currentSpeedBytesPerSec);
+            speedSampleBytes = downloadedBytes;
+            speedSampleMs = now;
+        }
+    }
+
+    static void resetSpeed() {
+        synchronized (SPEED_LOCK) {
+            currentSpeedBytesPerSec = 0f;
+            speedSampleBytes = 0;
+            speedSampleMs = 0;
+            batchBytesById.clear();
+            batchLengthById.clear();
+        }
+    }
+
+    /**
+     * Records the manual downloads in [downloads] into the batch and returns the bytes of the whole batch so far,
+     * which only grow until the batch is reset.
+     */
+    private static long recordBatchProgress(List<Download> downloads) {
+        for (Download d : downloads) {
+            if (DownloaderManager.isAutomatic(d.request.data)) continue;
+            batchBytesById.merge(d.request.id, d.getBytesDownloaded(), Long::max);
+            batchLengthById.merge(d.request.id, d.contentLength, Long::max);
+        }
+        return DownloadProgressMath.sumBytes(batchBytesById.values());
     }
 
     private static String formatSpeed(float bytesPerSec) {
@@ -168,11 +231,6 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
         private final AtomicInteger completedCount = new AtomicInteger(0);
         private final AtomicInteger failedCount = new AtomicInteger(0);
 
-        // Speed tracking
-        private long lastBytesTotal = 0;
-        private long lastSampleMs = 0;
-        private float speedBytesPerSec = 0f;
-
         TerminalStateNotificationHelper(Context context) {
             this.context = context.getApplicationContext();
         }
@@ -192,6 +250,7 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
                 return;
             }
 
+            recordBatchProgress(Collections.singletonList(download));
             switch (download.state) {
                 case Download.STATE_DOWNLOADING:
                     updateMaxTotal(downloadManager);
@@ -243,13 +302,10 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
                 postFinalNotification();
                 completedCount.set(0);
                 failedCount.set(0);
-                speedBytesPerSec = 0f;
-                DownloaderService.currentSpeedBytesPerSec = 0f;
                 DownloaderService.batchMaxTotal = 0;
                 DownloaderService.batchCompletedCount = 0;
                 DownloaderService.trackTitlesCache.clear();
-                lastBytesTotal = 0;
-                lastSampleMs = 0;
+                DownloaderService.resetSpeed();
             }
 
         }
@@ -262,24 +318,7 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
         }
 
         private void updateSpeed(@NonNull DownloadManager downloadManager) {
-            long nowMs = SystemClock.elapsedRealtime();
-            long totalBytes = 0;
-            for (Download d : downloadManager.getCurrentDownloads()) {
-                if (!DownloaderManager.isAutomatic(d.request.data)) totalBytes += d.getBytesDownloaded();
-            }
-            if (lastSampleMs > 0) {
-                long elapsed = nowMs - lastSampleMs;
-                if (elapsed > 500) {
-                    speedBytesPerSec = (totalBytes - lastBytesTotal) * 1000f / elapsed;
-                    lastBytesTotal = totalBytes;
-                    lastSampleMs = nowMs;
-                }
-            } else {
-                lastBytesTotal = totalBytes;
-                lastSampleMs = nowMs;
-            }
-
-            DownloaderService.currentSpeedBytesPerSec = speedBytesPerSec;
+            sampleSpeed(recordBatchProgress(downloadManager.getCurrentDownloads()));
         }
 
         /**
@@ -301,6 +340,7 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
                 completedCount.set(0);
                 failedCount.set(0);
                 DownloaderService.trackTitlesCache.clear();
+                DownloaderService.resetSpeed();
             }
         }
 

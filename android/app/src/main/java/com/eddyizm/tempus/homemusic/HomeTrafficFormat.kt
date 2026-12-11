@@ -23,7 +23,9 @@ object HomeTrafficFormat {
         val week = part(7)
         val text = context.getString(R.string.homemusic_settings_traffic_summary,
             today.first, today.second, today.third, week.first, week.second, week.third)
+        // The system's own count needs no permission of ours, but the system may refuse it: then the line says so.
         val system = HomeTrafficStats.systemTotal(7)?.let { context.getString(R.string.homemusic_settings_traffic_system, size(context, it)) }
-        return text + system.orEmpty()
+            ?: context.getString(R.string.homemusic_settings_traffic_system_unavailable)
+        return text + system
     }
 }

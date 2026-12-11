@@ -277,7 +277,7 @@ public class ExternalAudioWriter {
                     total += len;
                     long now = SystemClock.elapsedRealtime();
                     if (now - lastProgressMs > 500) {
-                        progress.reportBytesProgress(context, total);
+                        progress.reportBytesProgress(context, total, remoteLength);
                         lastProgressMs = now;
                     }
                 }
