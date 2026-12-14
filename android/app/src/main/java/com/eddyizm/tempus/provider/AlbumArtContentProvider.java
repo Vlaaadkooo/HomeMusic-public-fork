@@ -17,6 +17,7 @@ import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.eddyizm.tempus.BuildConfig;
 import com.eddyizm.tempus.glide.CustomGlideRequest;
+import com.eddyizm.tempus.homemusic.HomeServerStatus;
 import com.eddyizm.tempus.util.ExternalAudioArtwork;
 import com.eddyizm.tempus.util.Preferences;
 import com.eddyizm.tempus.util.RadioCoverArtDownloader;
@@ -61,8 +62,8 @@ public class AlbumArtContentProvider extends ContentProvider {
 
         if (albumId != null && albumId.startsWith("rl_")) {
             // Local radio cover: stored in our app-private files dir, which other processes
-            // (SystemUI media controls, Android Auto) cannot open directly. Reading it here in the
-            // provider's own process and piping the bytes makes it accessible cross-process.
+            // (SystemUI media controls, Android Auto) cannot open by path. Its descriptor is
+            // handed out below: the other process reads the file through it.
             localFile = RadioCoverArtDownloader.getLocalCoverFile(albumId.substring("rl_".length()));
         } else if (albumId != null && albumId.startsWith("ea_")) {
             // Embedded artwork is cached app-privately and served through this provider so the
@@ -76,7 +77,17 @@ public class AlbumArtContentProvider extends ContentProvider {
             artworkUri = Uri.parse(CustomGlideRequest.createUrl(albumId, Preferences.getImageSize()));
         }
 
-        final File localFileFinal = localFile;
+        if (albumId != null && (albumId.startsWith("rl_") || albumId.startsWith("ea_"))) {
+            // A file that is on disk is returned as its own read-only descriptor. It can be seeked,
+            // which Glide needs (BitmapFactory.decodeFileDescriptor seeks) and a pipe is not
+            // (ESPIPE, then a failed load and a retry); cross-process clients read the same file
+            // through the descriptor as well. Only covers that come over the network use a pipe.
+            if (localFile == null) {
+                throw new FileNotFoundException("No cached artwork for " + albumId);
+            }
+            return ParcelFileDescriptor.open(localFile, ParcelFileDescriptor.MODE_READ_ONLY);
+        }
+
         final Uri artworkUriFinal = artworkUri;
 
         try {
@@ -89,20 +100,16 @@ public class AlbumArtContentProvider extends ContentProvider {
             executor.execute(() -> {
                 try (OutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(writeSide)) {
 
-                    // local radio cover: read directly from disk; otherwise fetch via Glide
-                    File file;
-                    if (localFileFinal != null) {
-                        file = localFileFinal;
-                    } else {
-                        var fileRequest = Glide.with(context)
-                                .asFile()
-                                .load(artworkUriFinal)
-                                .diskCacheStrategy(DiskCacheStrategy.DATA);
-                        if (Preferences.isDataSavingMode()) {
-                            fileRequest = fileRequest.onlyRetrieveFromCache(true);
-                        }
-                        file = fileRequest.submit().get();
+                    // network cover: fetch via Glide
+                    var fileRequest = Glide.with(context)
+                            .asFile()
+                            .load(artworkUriFinal)
+                            .diskCacheStrategy(DiskCacheStrategy.DATA);
+                    // Forced offline closes the network in any case; a cached cover is still served.
+                    if (Preferences.isDataSavingMode() || HomeServerStatus.isForcedOffline()) {
+                        fileRequest = fileRequest.onlyRetrieveFromCache(true);
                     }
+                    File file = fileRequest.submit().get();
 
                     // copy artwork down pipe returned by ContentProvider
                     try (InputStream in = new FileInputStream(file)) {

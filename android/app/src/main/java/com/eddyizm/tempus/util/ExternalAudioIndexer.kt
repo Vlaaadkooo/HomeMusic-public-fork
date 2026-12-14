@@ -60,10 +60,12 @@ object ExternalAudioIndexer {
                 // library ID so a local: row and its matched server row cannot both be displayed.
                 val existing = recordsForUri.firstOrNull { !it.id.startsWith(LOCAL_ID_PREFIX) }
                     ?: recordsForUri.firstOrNull()
-                // An existing library row keeps its artwork, so its embedded picture is not decoded again.
+                // An existing library row keeps its artwork, so its embedded picture is not decoded again;
+                // so does a local row whose cover is still in the artwork cache.
                 val needsCover = existing == null ||
-                    existing.id.startsWith(LOCAL_ID_PREFIX) ||
-                    existing.coverArtId.isNullOrBlank()
+                    existing.coverArtId.isNullOrBlank() ||
+                    (existing.id.startsWith(LOCAL_ID_PREFIX) &&
+                        ExternalAudioArtwork.getFile(appContext, existing.coverArtId.orEmpty()) == null)
                 ScannedFile(
                     indexed,
                     existing,

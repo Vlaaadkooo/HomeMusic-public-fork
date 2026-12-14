@@ -270,8 +270,14 @@ public class MappingUtil {
     }
 
     public static MediaItem mapDownload(Child media) {
+        String coverArtId = media.getCoverArtId();
+        Uri artworkUri = coverArtId != null ? AlbumArtContentProvider.contentUri(coverArtId) : null;
 
         Bundle bundle = new Bundle();
+        // The same keys as mapMediaItem: the download request shows the track's artwork too.
+        bundle.putString("id", media.getId());
+        bundle.putString("coverArtId", coverArtId);
+        bundle.putString("type", Constants.MEDIA_TYPE_MUSIC);
         bundle.putInt("samplingRate", media.getSamplingRate() != null ? media.getSamplingRate() : 0);
         bundle.putInt("bitDepth", media.getBitDepth() != null ? media.getBitDepth() : 0);
 
@@ -286,6 +292,7 @@ public class MappingUtil {
                                 .setAlbumTitle(media.getAlbum())
                                 .setArtist(media.getArtist())
                                 .setDurationMs(durationMsOf(media.getDuration()))
+                                .setArtworkUri(artworkUri)
                                 .setExtras(bundle)
                                 .setIsBrowsable(false)
                                 .setIsPlayable(true)

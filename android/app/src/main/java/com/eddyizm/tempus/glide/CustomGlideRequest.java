@@ -21,6 +21,7 @@ import com.bumptech.glide.request.target.CustomTarget;
 import com.bumptech.glide.signature.ObjectKey;
 import com.eddyizm.tempus.App;
 import com.eddyizm.tempus.R;
+import com.eddyizm.tempus.homemusic.HomeServerStatus;
 import com.eddyizm.tempus.homemusic.HubTracks;
 import com.eddyizm.tempus.provider.AlbumArtContentProvider;
 import com.eddyizm.tempus.util.Preferences;
@@ -128,10 +129,24 @@ public class CustomGlideRequest {
                 .asBitmap()
                 .load(url)
                 .apply(createRequestOptions(context, coverId, ResourceType.Album));
-        if (Preferences.isDataSavingMode()) {
+        if (shouldOnlyRetrieveFromCache(url)) {
             builder = builder.onlyRetrieveFromCache(true);
         }
         builder.into(target);
+    }
+
+    /** Covers stored on the phone (`ea_` embedded artwork) are read through this address. */
+    private static final String LOCAL_ARTWORK_URI_PREFIX = AlbumArtContentProvider.contentUri("ea_").toString();
+
+    /**
+     * Data saving and forced offline take a cover from the Glide cache only. A cover that is a file
+     * on the phone is read anyway: its address is not the network.
+     */
+    static boolean shouldOnlyRetrieveFromCache(String url) {
+        if (!Preferences.isDataSavingMode() && !HomeServerStatus.isForcedOffline()) {
+            return false;
+        }
+        return url == null || !url.startsWith(LOCAL_ARTWORK_URI_PREFIX);
     }
 
     public static class Builder {
@@ -156,7 +171,7 @@ public class CustomGlideRequest {
             RequestBuilder<Drawable> builder = requestManager
                     .load(item)
                     .transition(DrawableTransitionOptions.withCrossFade());
-            if (Preferences.isDataSavingMode()) {
+            if (shouldOnlyRetrieveFromCache(item)) {
                 builder = builder.onlyRetrieveFromCache(true);
             }
             return builder;
