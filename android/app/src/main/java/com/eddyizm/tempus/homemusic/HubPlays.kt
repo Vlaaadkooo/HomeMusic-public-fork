@@ -99,6 +99,18 @@ object HubPlays {
             HubWave.onEvent(event)
             HubSmart.onEvent(event)
         }
+        // A like or a dislike is read back on the next cold start by HubDislikes: it goes to the outbox file
+        // before the tap returns, so killing the process right after it cannot lose the mark. The store is
+        // synchronized and writes the file through fsync + rename; the flush itself stays on the worker.
+        if (event.kind == PlayEvent.DISLIKE || event.kind == PlayEvent.UNDISLIKE) {
+            try {
+                store.add(event)
+                worker.execute { schedule(FLUSH_DELAY_MS) }
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "mark is kept by the durable writer: ${e.message}")
+            }
+        }
         worker.execute {
             durableWriter.enqueue(event)
             persistPending()

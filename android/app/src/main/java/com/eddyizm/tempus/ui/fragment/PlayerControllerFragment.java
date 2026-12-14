@@ -876,7 +876,6 @@ public class PlayerControllerFragment extends Fragment {
                 ratingViewModel.setSong(media);
                 buttonFavorite.setChecked(FavoriteRegistry.resolve(FavoriteRegistry.Kind.SONG, media.getId(), media.getStarred() != null));
                 buttonFavorite.setOnClickListener(v -> playerBottomSheetViewModel.setFavorite(requireContext(), media));
-                HubDislikes.bindPlayer(bind.getRoot(), media);
                 buttonFavorite.setOnLongClickListener(v -> {
                     Bundle bundle = new Bundle();
                     bundle.putParcelable(Constants.TRACK_OBJECT, media);
@@ -910,6 +909,8 @@ public class PlayerControllerFragment extends Fragment {
                     playerBottomSheetViewModel.refreshMediaInfo(requireActivity(), media);
                 }
             }
+            // the static 👎 is bound even to null, so it hides instead of keeping the last song's state
+            HubDislikes.bindPlayer(bind.getRoot(), media);
         });
     }
 

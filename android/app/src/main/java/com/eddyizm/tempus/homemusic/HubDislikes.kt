@@ -2,20 +2,24 @@ package com.eddyizm.tempus.homemusic
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.res.ColorStateList
 import android.util.Log
-import android.util.TypedValue
 import android.view.View
 import android.widget.ImageButton
-import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.media3.common.util.UnstableApi
+import com.eddyizm.tempus.App
 import com.eddyizm.tempus.R
 import com.eddyizm.tempus.subsonic.models.Child
 import com.eddyizm.tempus.subsonic.utils.CacheUtil
 import com.eddyizm.tempus.ui.activity.MainActivity
 import com.eddyizm.tempus.util.Constants
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.snackbar.Snackbar
 import com.google.common.util.concurrent.MoreExecutors
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * «Не нравится» (MIXES.md 3.2) in the track menu and the player, for a library song and a catalog track: the Hub
@@ -50,53 +54,90 @@ object HubDislikes {
     }
 
     /**
-     * The 👎 next to ♥ in the expanded player, made here once (every layout of the player has ♥ in a
-     * ConstraintLayout) and bound to the song shown.
+     * The 👎 next to ♥ in the expanded player. The button is static in every player layout, so a cold start
+     * without a live media item cannot lose it; here it is only bound to the song shown.
      */
     @JvmStatic
     fun bindPlayer(root: View, song: Child?) {
-        if (!HubConfig.isEnabled()) return
-        val button = root.findViewById(R.id.homemusic_player_dislike) ?: addPlayerButton(root) ?: return
-        button.visibility = if (applies(song)) View.VISIBLE else View.GONE
+        val enabled = HubConfig.isEnabled()
+        Log.d(
+            "HubDislikes",
+            "bindPlayer enabled=$enabled, root=${root.javaClass.simpleName}, song=${song?.id}, type=${song?.type}",
+        )
+        if (!enabled) return
+        val button = root.findViewById<ImageButton>(R.id.homemusic_player_dislike)
+        if (button == null) {
+            // the static button is missing from this player layout: report where the old fallback would have failed
+            val favorite = root.findViewById<View>(R.id.button_favorite)
+            if (favorite == null) {
+                Log.d("HubDislikes", "addPlayerButton: favorite == null")
+            } else if (favorite.parent !is androidx.constraintlayout.widget.ConstraintLayout) {
+                Log.d("HubDislikes", "addPlayerButton: parent as? ConstraintLayout == null")
+            }
+            Log.d("HubDislikes", "bindPlayer: homemusic_player_dislike == null")
+            return
+        }
+        val visible = applies(song)
+        button.visibility = if (visible) View.VISIBLE else View.GONE
+        val disliked = visible && song != null && isDisliked(song.id)
+        showDisliked(button, disliked)
+        Log.d("HubDislikes", "bindPlayer button visibility=${button.visibility}, disliked=$disliked")
         button.setOnClickListener {
-            val activity = activityOf(it.context) ?: return@setOnClickListener
+            val activity = activityOf(it.context)
+            if (activity == null) {
+                Log.d("HubDislikes", "player click: activityOf == null")
+                return@setOnClickListener
+            }
             if (song != null) dislike(activity, song)
         }
     }
 
-    private fun addPlayerButton(root: View): View? {
-        val favorite = root.findViewById<View>(R.id.button_favorite) ?: return null
-        val parent = favorite.parent as? ConstraintLayout ?: return null
-        val context = root.context
-        val button = ImageButton(context).apply {
-            id = R.id.homemusic_player_dislike
-            contentDescription = context.getString(R.string.homemusic_dislike)
-            setImageResource(R.drawable.ic_homemusic_dislike)
-            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            val ripple = TypedValue()
-            context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true)
-            setBackgroundResource(ripple.resourceId)
-            setPadding(0, 0, 0, 0)
-        }
-        val size = favorite.layoutParams.width
-        val gap = (16 * context.resources.displayMetrics.density).toInt()
-        val params = ConstraintLayout.LayoutParams(size, favorite.layoutParams.height).apply {
-            topToTop = favorite.id
-            bottomToBottom = favorite.id
-            endToStart = favorite.id
-            marginEnd = gap
-        }
-        // the title and the artist end where the new button starts
-        for (i in 0 until parent.childCount) {
-            val child = parent.getChildAt(i)
-            val lp = child.layoutParams as? ConstraintLayout.LayoutParams ?: continue
-            if (lp.endToStart == favorite.id) {
-                lp.endToStart = button.id
-                child.layoutParams = lp
+    /** The stale mark of an offline dislike survives a restart: the player reads it back from the outbox. */
+    private fun showDisliked(button: ImageButton, disliked: Boolean) {
+        button.isActivated = disliked
+        val attr = if (disliked) com.google.android.material.R.attr.colorPrimary
+        else com.google.android.material.R.attr.colorOnSurface
+        button.imageTintList = ColorStateList.valueOf(MaterialColors.getColor(button, attr))
+    }
+
+    // --- the marks still waiting in the outbox -------------------------------------------------
+
+    // The outbox [HubPlays] persists; a fresh PlayEventStore is read, so this sees the mark written by record().
+    private val outboxFile: File get() = File(App.getContext().filesDir, "homemusic_play_events.json")
+
+    private val dislikedIds = ConcurrentHashMap.newKeySet<String>()
+
+    @Volatile
+    private var marksLoaded = false
+
+    private fun isDisliked(id: String): Boolean {
+        ensureMarks()
+        return id in dislikedIds
+    }
+
+    @Synchronized
+    private fun ensureMarks() {
+        if (marksLoaded) return
+        marksLoaded = true
+        try {
+            // events are oldest first: the newest mark of a track wins
+            for (event in PlayEventStore(outboxFile).head(Int.MAX_VALUE)) {
+                if (event.rejected != null) continue
+                val target = event.ref?.let { HubTracks.ID_PREFIX + it } ?: event.ndSongId ?: continue
+                when (event.kind) {
+                    PlayEvent.DISLIKE -> dislikedIds.add(target)
+                    PlayEvent.UNDISLIKE -> dislikedIds.remove(target)
+                }
             }
+            Log.d(TAG, "marks loaded: ${dislikedIds.size} disliked")
+        } catch (e: Exception) {
+            Log.w(TAG, "read pending dislikes: ${e.message}")
         }
-        parent.addView(button, params)
-        return button
+    }
+
+    private fun remember(id: String, disliked: Boolean) {
+        ensureMarks()
+        if (disliked) dislikedIds.add(id) else dislikedIds.remove(id)
     }
 
     /** Marks [song]; skips it when it is the one playing. */
@@ -105,26 +146,31 @@ object HubDislikes {
         val id = song.id
         val context = HubPlays.contextOf(id)
         skipIfPlaying(activity, id)
-        var queued = false
+        remember(id, disliked = true)
+        activity.findViewById<ImageButton>(R.id.homemusic_player_dislike)?.let { showDisliked(it, true) }
+        // the snackbar action runs on another thread: the offline branch of the mark is decided on [serial]
+        val queued = AtomicBoolean(false)
         serial.execute {
             // no phone network or forced offline: the mark waits with the events, without a request that would time out
-            if (offline()) queued = true
+            if (offline()) queued.set(true)
             else try {
                 HubClient.dislike(id, song.artist, song.title, context, HubPlays.client)
                 HubWave.onDisliked(id)
             } catch (e: Exception) {
                 Log.w(TAG, "dislike $id: ${e.message}")
-                queued = true
+                queued.set(true)
             }
-            if (queued) HubPlays.record(PlayEvent.of(PlayEvent.DISLIKE, id, HubPlays.client, System.currentTimeMillis(), context = context))
+            if (queued.get()) HubPlays.record(PlayEvent.of(PlayEvent.DISLIKE, id, HubPlays.client, System.currentTimeMillis(), context = context))
         }
         val view = activity.findViewById<View>(android.R.id.content) ?: return
         Snackbar.make(view, R.string.homemusic_disliked, Snackbar.LENGTH_LONG)
             .setAnchorView(activity.snackbarAnchor)
             .setAction(R.string.homemusic_dislike_undo) {
+                remember(id, disliked = false)
+                activity.findViewById<ImageButton>(R.id.homemusic_player_dislike)?.let { showDisliked(it, false) }
                 serial.execute {
                     // a mark that is still waiting with the events is taken back there too, after it
-                    if (queued || offline()) undislikeLater(id)
+                    if (queued.get() || offline()) undislikeLater(id)
                     else try {
                         HubClient.undislike(id, HubPlays.client)
                     } catch (e: Exception) {
@@ -149,7 +195,11 @@ object HubDislikes {
         HubPlays.record(PlayEvent.of(PlayEvent.UNDISLIKE, id, HubPlays.client, System.currentTimeMillis()))
 
     // Not NetworkUtil.isOffline(): that asks the music server, and the Hub may be reachable without it.
-    private fun offline() = HomeServerStatus.isForcedOffline() || !CacheUtil.isConnected()
+    private fun offline(): Boolean {
+        val offline = HomeServerStatus.isForcedOffline() || !CacheUtil.isConnected()
+        Log.d("HubDislikes", "offline=$offline")
+        return offline
+    }
 
     private fun skipIfPlaying(activity: MainActivity, id: String) {
         val future = activity.mediaBrowserListenableFuture ?: return

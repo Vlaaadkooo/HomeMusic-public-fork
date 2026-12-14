@@ -158,7 +158,7 @@
         android:text="@string/label_placeholder"
         app:layout_constraintVertical_chainStyle="packed"
         app:layout_constraintBottom_toTopOf="@+id/player_artist_name_label"
-        app:layout_constraintEnd_toStartOf="@+id/button_favorite"
+        app:layout_constraintEnd_toStartOf="@+id/homemusic_player_dislike"
         app:layout_constraintStart_toEndOf="@+id/vertical_guideline"
         app:layout_constraintTop_toBottomOf="@+id/player_smart_rec_row" />
 
@@ -172,7 +172,7 @@
         android:ellipsize="marquee"
         android:singleLine="true"
         android:text="@string/label_placeholder"
-        app:layout_constraintEnd_toStartOf="@+id/button_favorite"
+        app:layout_constraintEnd_toStartOf="@+id/homemusic_player_dislike"
         app:layout_constraintStart_toEndOf="@+id/vertical_guideline"
         app:layout_constraintTop_toBottomOf="@+id/player_media_title_label"
         app:layout_constraintBottom_toTopOf="@id/exo_progress"/>
@@ -189,6 +189,21 @@
         android:textOn=""
         app:layout_constraintBottom_toBottomOf="@+id/player_media_title_label"
         app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="@+id/player_media_title_label" />
+
+    <ImageButton
+        android:id="@+id/homemusic_player_dislike"
+        android:layout_width="26dp"
+        android:layout_height="26dp"
+        android:layout_marginEnd="8dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/homemusic_dislike"
+        android:padding="0dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_homemusic_dislike"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="@+id/player_media_title_label"
+        app:layout_constraintEnd_toStartOf="@+id/button_favorite"
         app:layout_constraintTop_toTopOf="@+id/player_media_title_label" />
 
     <TextView
