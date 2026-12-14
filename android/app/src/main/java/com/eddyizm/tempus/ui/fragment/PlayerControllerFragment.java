@@ -116,6 +116,11 @@ public class PlayerControllerFragment extends Fragment {
     private MainActivity activity;
     private PlayerBottomSheetViewModel playerBottomSheetViewModel;
     private ListenableFuture<MediaBrowser> mediaBrowserListenableFuture;
+    private final Runnable dislikeUpdate = () -> {
+        if (bind != null && playerBottomSheetViewModel != null) {
+            HubDislikes.bindPlayer(bind.getRoot(), playerBottomSheetViewModel.getLiveMedia().getValue());
+        }
+    };
 
     private MediaService.LocalBinder mediaServiceBinder;
     private boolean isServiceBound = false;
@@ -164,6 +169,7 @@ public class PlayerControllerFragment extends Fragment {
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        HubDislikes.removeChangeListener(dislikeUpdate);
         if (bind != null) bind.nowPlayingMediaControllerView.setPlayer(null);
         if (remotePlayer != null) remotePlayer.release();
         remotePlayer = null;
@@ -242,6 +248,8 @@ public class PlayerControllerFragment extends Fragment {
         HubSmartUi.bindPlayer(getViewLifecycleOwner(), bind.getRoot(), playerBottomSheetViewModel.getLiveMedia(),
                 media -> playerBottomSheetViewModel.setFavorite(requireContext(), media),
                 () -> bind.nowPlayingMediaControllerView.getPlayer(), playerArtistNameLabel);
+        HubDislikes.removeChangeListener(dislikeUpdate);
+        HubDislikes.addChangeListener(dislikeUpdate);
         checkAndSetRatingContainerVisibility();
     }
 

@@ -136,6 +136,8 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
         return BaseSessionCallback(baseContext, this)
     }
 
+    protected open fun createMediaNotificationProvider(): MediaNotification.Provider? = null
+
     fun updateMediaItems(player: Player) {
         Log.d(TAG, "update items")
         // Re-resolve per-network stream URLs (maxBitRate/format) for the queue WITHOUT
@@ -794,6 +796,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
     override fun onCreate() {
         super.onCreate()
 
+        createMediaNotificationProvider()?.let { setMediaNotificationProvider(it) }
         playerInitHook()
         initializeEqualizer()
         initializeNetworkListener()

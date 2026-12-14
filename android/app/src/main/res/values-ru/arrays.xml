@@ -404,12 +404,14 @@
         <item>Повтор</item>
         <item>Перемешать</item>
         <item>Мгновенный микс</item>
+        <item>Не нравится</item>
     </string-array>
     <string-array name="custom_commands_values" translatable="false">
         <item>[heartID]</item>
         <item>[repeatID]</item>
         <item>[shuffleID]</item>
         <item>[instantMixID]</item>
+        <item>[dislikeID]</item>
     </string-array>
 
 </resources>

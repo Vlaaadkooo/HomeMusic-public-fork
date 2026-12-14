@@ -22,6 +22,8 @@ import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.eddyizm.tempus.App
 import com.eddyizm.tempus.R
+import com.eddyizm.tempus.homemusic.HubDislikes
+import com.eddyizm.tempus.homemusic.HubPlays
 import com.eddyizm.tempus.homemusic.HubTracks
 import com.eddyizm.tempus.subsonic.base.ApiResponse
 import com.eddyizm.tempus.subsonic.models.ResponseStatus
@@ -133,6 +135,20 @@ open class BaseSessionCallback(
             .setSlots(CommandButton.SLOT_OVERFLOW)
             .build()
 
+    private val customCommandToggleDislikeOn =
+        CommandButton.Builder(CommandButton.ICON_THUMB_DOWN_FILLED)
+            .setDisplayName(context.getString(R.string.homemusic_dislike))
+            .setSessionCommand(SessionCommand(Constants.CUSTOM_COMMAND_TOGGLE_DISLIKE, Bundle.EMPTY))
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build()
+
+    private val customCommandToggleDislikeOff =
+        CommandButton.Builder(CommandButton.ICON_THUMB_DOWN_UNFILLED)
+            .setDisplayName(context.getString(R.string.homemusic_dislike))
+            .setSessionCommand(SessionCommand(Constants.CUSTOM_COMMAND_TOGGLE_DISLIKE, Bundle.EMPTY))
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build()
+
     // Standard transport controls. Kept pinned in setMediaButtonPreferences so the custom
     // overflow buttons can't take their place on the last track (see #663).
     private val previousButton =
@@ -163,7 +179,9 @@ open class BaseSessionCallback(
         customCommandToggleHeartOff,
         customCommandToggleHeartLoading,
         customCommandInstantMixOn,
-        customCommandInstantMixOff
+        customCommandInstantMixOff,
+        customCommandToggleDislikeOn,
+        customCommandToggleDislikeOff
     )
 
     private val playerListener = object : Player.Listener {
@@ -211,8 +229,11 @@ open class BaseSessionCallback(
     val mediaNotificationSessionCommands =
         MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
             .also { builder ->
+                val seen = HashSet<String>()
                 customLayoutCommandButtons.forEach { commandButton ->
-                    commandButton.sessionCommand?.let { builder.add(it) }
+                    commandButton.sessionCommand?.let { command ->
+                        if (seen.add(command.customAction)) builder.add(command)
+                    }
                 }
             }.build()
 
@@ -225,6 +246,9 @@ open class BaseSessionCallback(
         session: MediaSession,
         controller: MediaSession.ControllerInfo
     ): MediaSession.ConnectionResult {
+        // A repeated connect must not leave a stale or duplicate listener behind.
+        HubDislikes.removeChangeListener(layoutUpdate)
+        HubDislikes.addChangeListener(layoutUpdate)
         // Reset listener on every AA connection to avoid stale state after reconnection.
         // AA may call onConnect multiple times (double gearhead event observed in logs).
         if (currentSession == null
@@ -329,7 +353,8 @@ open class BaseSessionCallback(
             "[heartID]",
             "[repeatID]",
             "[shuffleID]",
-            "[instantMixID]")
+            "[instantMixID]",
+            "[dislikeID]")
         val tabButton = listOfNotNull(
             Preferences.getCustomCommandFirstButton(),
             Preferences.getCustomCommandSecondButton()
@@ -367,6 +392,16 @@ open class BaseSessionCallback(
 
             "[instantMixID]" -> if (!MediaManager.continuousPlayIsRunning.get()) customCommandInstantMixOn
             else customCommandInstantMixOff
+
+            "[dislikeID]" -> {
+                val song = HubDislikes.songOf(player.currentMediaItem)
+                when {
+                    !HubDislikes.applies(song) -> null
+                    HubDislikes.isDisliked(song!!.id) -> customCommandToggleDislikeOn
+                    else -> customCommandToggleDislikeOff
+                }
+            }
+
             else -> null
         }
     }
@@ -526,6 +561,17 @@ open class BaseSessionCallback(
                 val isCurrentlyLiked = isCurrentItemStarred(session.player)
                 updateMediaNotificationCustomLayout(session, isRatingPending = true)
                 onSetRating(session, controller, HeartRating(!isCurrentlyLiked))
+            }
+            Constants.CUSTOM_COMMAND_TOGGLE_DISLIKE -> {
+                val song = HubDislikes.songOf(session.player.currentMediaItem)
+                if (HubDislikes.applies(song)) {
+                    HubDislikes.toggleFromPlayer(HubPlays.contextOf(song!!.id), song) {
+                        if (session.player.hasNextMediaItem()) session.player.seekToNextMediaItem()
+                        else session.player.pause()
+                    }
+                }
+                updateMediaNotificationCustomLayout(session)
+                Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             else -> Futures.immediateFuture(
                 SessionResult(SessionError(SessionError.ERROR_NOT_SUPPORTED, customCommand.customAction))

@@ -3,9 +3,12 @@ package com.eddyizm.tempus.homemusic
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.ColorStateList
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.widget.ImageButton
+import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import com.eddyizm.tempus.App
 import com.eddyizm.tempus.R
@@ -18,8 +21,23 @@ import com.google.android.material.snackbar.Snackbar
 import com.google.common.util.concurrent.MoreExecutors
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+
+/** The marks that are still in the outbox: the newest event of a track wins. */
+internal fun dislikedIdsOf(events: List<PlayEvent>): Set<String> {
+    val disliked = HashSet<String>()
+    for (event in events) {
+        if (event.rejected != null) continue
+        val target = event.ref?.let { HubTracks.ID_PREFIX + it } ?: event.ndSongId ?: continue
+        when (event.kind) {
+            PlayEvent.DISLIKE -> disliked.add(target)
+            PlayEvent.UNDISLIKE -> disliked.remove(target)
+        }
+    }
+    return disliked
+}
 
 /**
  * «Не нравится» (MIXES.md 3.2) in the track menu and the player, for a library song and a catalog track: the Hub
@@ -32,6 +50,39 @@ object HubDislikes {
 
     // a mark and its undo reach the Hub in the order they were made
     private val serial = Executors.newSingleThreadExecutor()
+
+    private val changeListeners = CopyOnWriteArraySet<Runnable>()
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    @JvmStatic
+    fun addChangeListener(listener: Runnable) {
+        changeListeners.add(listener)
+    }
+
+    @JvmStatic
+    fun removeChangeListener(listener: Runnable) {
+        changeListeners.remove(listener)
+    }
+
+    private fun notifyChanged() {
+        mainHandler.post {
+            changeListeners.forEach { listener ->
+                runCatching { listener.run() }.onFailure { e -> Log.w(TAG, "listener: ${e.message}") }
+            }
+        }
+    }
+
+    internal fun songOf(item: MediaItem?): Child? {
+        if (item == null) return null
+        val id = item.mediaId
+        if (id.isBlank()) return null
+        val extras = item.mediaMetadata.extras
+        val type = extras?.getString("type")
+        if (type == Constants.MEDIA_TYPE_RADIO || type == Constants.MEDIA_TYPE_PODCAST) return null
+        val title = item.mediaMetadata.title?.toString() ?: extras?.getString("title")
+        val artist = item.mediaMetadata.artist?.toString() ?: extras?.getString("artist")
+        return Child(id = id, title = title, artist = artist, type = type)
+    }
 
     @JvmStatic
     fun applies(song: Child?): Boolean = HubConfig.isEnabled() && song != null && song.id.isNotEmpty() &&
@@ -84,11 +135,12 @@ object HubDislikes {
         Log.d("HubDislikes", "bindPlayer button visibility=${button.visibility}, disliked=$disliked")
         button.setOnClickListener {
             val activity = activityOf(it.context)
-            if (activity == null) {
-                Log.d("HubDislikes", "player click: activityOf == null")
-                return@setOnClickListener
+            if (activity == null) Log.d("HubDislikes", "player click: activityOf == null")
+            if (song != null) {
+                toggleFromPlayer(HubPlays.contextOf(song.id), song) {
+                    if (activity != null) skipIfPlaying(activity, song.id)
+                }
             }
-            if (song != null) dislike(activity, song)
         }
     }
 
@@ -110,7 +162,7 @@ object HubDislikes {
     @Volatile
     private var marksLoaded = false
 
-    private fun isDisliked(id: String): Boolean {
+    internal fun isDisliked(id: String): Boolean {
         ensureMarks()
         return id in dislikedIds
     }
@@ -121,14 +173,7 @@ object HubDislikes {
         marksLoaded = true
         try {
             // events are oldest first: the newest mark of a track wins
-            for (event in PlayEventStore(outboxFile).head(Int.MAX_VALUE)) {
-                if (event.rejected != null) continue
-                val target = event.ref?.let { HubTracks.ID_PREFIX + it } ?: event.ndSongId ?: continue
-                when (event.kind) {
-                    PlayEvent.DISLIKE -> dislikedIds.add(target)
-                    PlayEvent.UNDISLIKE -> dislikedIds.remove(target)
-                }
-            }
+            dislikedIds.addAll(dislikedIdsOf(PlayEventStore(outboxFile).head(Int.MAX_VALUE)))
             Log.d(TAG, "marks loaded: ${dislikedIds.size} disliked")
         } catch (e: Exception) {
             Log.w(TAG, "read pending dislikes: ${e.message}")
@@ -138,19 +183,37 @@ object HubDislikes {
     private fun remember(id: String, disliked: Boolean) {
         ensureMarks()
         if (disliked) dislikedIds.add(id) else dislikedIds.remove(id)
+        notifyChanged()
     }
 
-    /** Marks [song]; skips it when it is the one playing. */
-    @JvmStatic
-    fun dislike(activity: MainActivity, song: Child) {
+    private fun hasPendingDislike(id: String): Boolean = try {
+        PlayEventStore(outboxFile).head(Int.MAX_VALUE).any { event ->
+            event.rejected == null && event.kind == PlayEvent.DISLIKE &&
+                (event.ref?.let { HubTracks.ID_PREFIX + it } ?: event.ndSongId) == id
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "read pending dislikes: ${e.message}")
+        false
+    }
+
+    /** The core without an activity: remember the mark and send it online or into the outbox. */
+    private fun setDisliked(context: String?, song: Child, disliked: Boolean) {
         val id = song.id
-        val context = HubPlays.contextOf(id)
-        skipIfPlaying(activity, id)
-        remember(id, disliked = true)
-        activity.findViewById<ImageButton>(R.id.homemusic_player_dislike)?.let { showDisliked(it, true) }
-        // the snackbar action runs on another thread: the offline branch of the mark is decided on [serial]
-        val queued = AtomicBoolean(false)
+        remember(id, disliked)
         serial.execute {
+            if (!disliked) {
+                // a mark that is still waiting with the events is taken back there too, after it
+                if (hasPendingDislike(id) || offline()) undislikeLater(id)
+                else try {
+                    HubClient.undislike(id, HubPlays.client)
+                } catch (e: Exception) {
+                    Log.w(TAG, "undislike $id: ${e.message}")
+                    undislikeLater(id)
+                }
+                return@execute
+            }
+            // the snackbar action runs on another thread: the offline branch of the mark is decided on [serial]
+            val queued = AtomicBoolean(false)
             // no phone network or forced offline: the mark waits with the events, without a request that would time out
             if (offline()) queued.set(true)
             else try {
@@ -162,22 +225,31 @@ object HubDislikes {
             }
             if (queued.get()) HubPlays.record(PlayEvent.of(PlayEvent.DISLIKE, id, HubPlays.client, System.currentTimeMillis(), context = context))
         }
+    }
+
+    /** The notification's toggle: a disliked track is cleared without skipping, otherwise it is marked and skipped. */
+    internal fun toggleFromPlayer(context: String?, song: Child, skip: () -> Unit) {
+        if (!applies(song)) return
+        if (isDisliked(song.id)) {
+            setDisliked(context, song, false)
+        } else {
+            setDisliked(context, song, true)
+            skip()
+        }
+    }
+
+    /** Marks [song]; skips it when it is the one playing. */
+    @JvmStatic
+    fun dislike(activity: MainActivity, song: Child) {
+        val id = song.id
+        val context = HubPlays.contextOf(id)
+        skipIfPlaying(activity, id)
+        setDisliked(context, song, true)
         val view = activity.findViewById<View>(android.R.id.content) ?: return
         Snackbar.make(view, R.string.homemusic_disliked, Snackbar.LENGTH_LONG)
             .setAnchorView(activity.snackbarAnchor)
             .setAction(R.string.homemusic_dislike_undo) {
-                remember(id, disliked = false)
-                activity.findViewById<ImageButton>(R.id.homemusic_player_dislike)?.let { showDisliked(it, false) }
-                serial.execute {
-                    // a mark that is still waiting with the events is taken back there too, after it
-                    if (queued.get() || offline()) undislikeLater(id)
-                    else try {
-                        HubClient.undislike(id, HubPlays.client)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "undislike $id: ${e.message}")
-                        undislikeLater(id)
-                    }
-                }
+                setDisliked(context, song, false)
             }
             .show()
     }
