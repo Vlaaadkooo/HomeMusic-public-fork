@@ -10,6 +10,7 @@ import com.bumptech.glide.load.model.ModelLoader;
 import com.bumptech.glide.load.model.ModelLoaderFactory;
 import com.bumptech.glide.load.model.MultiModelLoaderFactory;
 import com.bumptech.glide.signature.ObjectKey;
+import com.eddyizm.tempus.homemusic.NetGate;
 import com.eddyizm.tempus.util.ClientCertManager;
 
 import java.io.IOException;
@@ -113,7 +114,11 @@ public class IPv6StringLoader implements ModelLoader<String, InputStream> {
                 builder.sslSocketFactory(ClientCertManager.INSTANCE.getSslSocketFactory(),
                         ClientCertManager.INSTANCE.getTrustManager());
             }
+            // HomeMusic: the forced offline mode closes the network here, before a call is connected; an image Glide has
+            // cached still loads (this client has no response cache of its own).
+            builder.addInterceptor(NetGate.getInterceptor());
             client = builder.build();
+            NetGate.remember(client);
         }
 
         @NonNull

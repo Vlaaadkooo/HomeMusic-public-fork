@@ -196,7 +196,11 @@ object HubClient {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.MINUTES)
+            // The forced offline mode closes the network here, before a call is connected (this client has no response
+            // cache, so an application interceptor cuts nothing); the clients built from this one keep the gate.
+            .addInterceptor(NetGate.interceptor)
             .build()
+            .also(NetGate::remember)
     }
 
     private val probeClient: OkHttpClient by lazy {

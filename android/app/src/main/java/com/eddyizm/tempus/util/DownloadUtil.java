@@ -26,6 +26,7 @@ import androidx.media3.exoplayer.offline.DownloadNotificationHelper;
 import androidx.media3.exoplayer.scheduler.Requirements;
 
 import com.eddyizm.tempus.homemusic.HubTracks;
+import com.eddyizm.tempus.homemusic.NetGate;
 import com.eddyizm.tempus.model.Download;
 import com.eddyizm.tempus.service.DownloaderManager;
 import com.eddyizm.tempus.subsonic.models.Child;
@@ -83,10 +84,11 @@ public final class DownloadUtil {
             cookieManager.setCookiePolicy(CookiePolicy.ACCEPT_ORIGINAL_SERVER);
             CookieHandler.setDefault(cookieManager);
             // HomeMusic: Hub catalog tracks (homemusic-hub:) stream from the Hub.
-            httpDataSourceFactory = new HubTracks.DataSourceFactory(new DefaultHttpDataSource
+            // HomeMusic: the forced offline mode closes the network here, for the player and for the download manager.
+            httpDataSourceFactory = new NetGate.DataSourceFactory(new HubTracks.DataSourceFactory(new DefaultHttpDataSource
                     .Factory()
                     .setTransferListener(com.eddyizm.tempus.homemusic.HomeTrafficStats.listener) // HomeMusic: mobile traffic count
-                    .setAllowCrossProtocolRedirects(true));
+                    .setAllowCrossProtocolRedirects(true)));
         }
 
         return httpDataSourceFactory;

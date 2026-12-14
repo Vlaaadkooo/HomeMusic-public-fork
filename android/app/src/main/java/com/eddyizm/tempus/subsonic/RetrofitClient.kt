@@ -2,6 +2,7 @@ package com.eddyizm.tempus.subsonic
 
 import com.eddyizm.tempus.App
 import com.eddyizm.tempus.BuildConfig
+import com.eddyizm.tempus.homemusic.NetGate
 import com.eddyizm.tempus.subsonic.models.Bookmarks
 import com.eddyizm.tempus.subsonic.models.BookmarksDeserializer
 import com.eddyizm.tempus.subsonic.utils.CacheUtil
@@ -83,10 +84,14 @@ class RetrofitClient(subsonic: Subsonic) {
             .writeTimeout(30, TimeUnit.SECONDS)
             .addInterceptor(getHttpLoggingInterceptor())
             .addInterceptor(cacheUtil.offlineInterceptor)
+            // HomeMusic: the forced offline mode closes the network here as a last resort. A network interceptor, so
+            // that the response cache stays in front of it: the offline library is read from there.
+            .addNetworkInterceptor(NetGate.interceptor)
             // .addNetworkInterceptor(cacheUtil.onlineInterceptor)
             .cache(getCache())
             .setupSsl()
             .build()
+            .also(NetGate::remember)
     }
 
     private fun getHttpLoggingInterceptor(): HttpLoggingInterceptor {

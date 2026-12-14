@@ -5,12 +5,14 @@ import android.net.Network
 import android.os.SystemClock
 import android.view.View
 import androidx.fragment.app.DialogFragment
+import androidx.media3.common.util.UnstableApi
 import com.eddyizm.tempus.App
 import com.eddyizm.tempus.R
 import com.eddyizm.tempus.subsonic.utils.CacheUtil
 import com.eddyizm.tempus.ui.activity.MainActivity
 import com.eddyizm.tempus.ui.dialog.ServerUnreachableDialog
 import com.eddyizm.tempus.util.DownloadRepair
+import com.eddyizm.tempus.util.DownloadUtil
 import com.eddyizm.tempus.util.Preferences
 import java.lang.ref.WeakReference
 import java.text.DateFormat
@@ -212,13 +214,20 @@ object HomeServerStatus {
         (activity.supportFragmentManager.findFragmentByTag(DIALOG_TAG) as? DialogFragment)?.dismissAllowingStateLoss()
     }
 
-    /** Stops pings, Hub events and background Hub work, and shows the strip until [durationMs] has passed. */
+    /**
+     * Stops pings, Hub events and background Hub work, pauses the downloads, closes the network ([NetGate]) and shows
+     * the strip until [durationMs] has passed.
+     */
     @JvmStatic
     fun enableForcedOffline(activity: MainActivity, durationMs: Long) {
+        // The downloads stop before the network closes: a task of theirs that would open a connection after it is
+        // queued, not failed.
+        pauseDownloads()
         Preferences.setForcedOfflineUntil(System.currentTimeMillis() + durationMs)
         check.supersede()
         disarmStable()
         HubEvents.stop()
+        NetGate.evictIdleConnections()
         scheduleExpiry(durationMs)
         syncBanner(activity)
         dismissDialog(activity)
@@ -228,7 +237,7 @@ object HomeServerStatus {
     @JvmStatic
     fun retryNow(activity: MainActivity) {
         main.removeCallbacks(expire)
-        Preferences.clearForcedOffline()
+        endForcedOffline()
         HubClient.invalidate()
         restartHubEvents(activity)
         dismissDialog(activity)
@@ -241,9 +250,12 @@ object HomeServerStatus {
         activityRef = WeakReference(activity)
         if (!HubConfig.isEnabled()) return
         if (isForcedOffline()) {
+            // A new process starts its download manager unpaused: left alone, it would fail the waiting downloads
+            // against the closed network.
+            pauseDownloads()
             scheduleExpiry(Preferences.getForcedOfflineUntil() - System.currentTimeMillis())
         } else if (Preferences.getForcedOfflineUntil() != 0L) {
-            Preferences.clearForcedOffline()
+            endForcedOffline()
         }
         activity.bind?.offlineModeTextView?.setOnClickListener { retryNow(activity) }
         registerNetwork()
@@ -275,11 +287,21 @@ object HomeServerStatus {
             scheduleExpiry(Preferences.getForcedOfflineUntil() - System.currentTimeMillis())
             return
         }
-        Preferences.clearForcedOffline()
+        endForcedOffline()
         val activity = activityRef?.get() ?: return
         restartHubEvents(activity)
         activity.retryServerCheck()
     }
+
+    /** The forced offline mode ended (or was ended): the downloads paused for it go on again. */
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+    private fun endForcedOffline() {
+        Preferences.clearForcedOffline()
+        DownloadUtil.getDownloadManager(App.getContext()).resumeDownloads()
+    }
+
+    @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+    private fun pauseDownloads() = DownloadUtil.getDownloadManager(App.getContext()).pauseDownloads()
 
     /** The forced offline mode ended (or was ended): the Hub's background work and today's mix run again. */
     private fun restartHubEvents(activity: MainActivity) {
