@@ -1,7 +1,9 @@
 package com.eddyizm.tempus.homemusic
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
+import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.LifecycleOwner
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download as MediaDownload
@@ -16,6 +18,7 @@ import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import com.eddyizm.tempus.App
+import com.eddyizm.tempus.database.AppDatabase
 import com.eddyizm.tempus.model.Download
 import com.eddyizm.tempus.repository.DownloadRepository
 import com.eddyizm.tempus.repository.PlaylistRepository
@@ -24,6 +27,8 @@ import com.eddyizm.tempus.subsonic.models.Child
 import com.eddyizm.tempus.subsonic.models.Playlist
 import com.eddyizm.tempus.util.DownloadRepair
 import com.eddyizm.tempus.util.DownloadUtil
+import com.eddyizm.tempus.util.ExternalAudioFiles
+import com.eddyizm.tempus.util.ExternalAudioReader
 import com.eddyizm.tempus.util.MappingUtil
 import com.eddyizm.tempus.util.Preferences
 import java.util.concurrent.TimeUnit
@@ -207,18 +212,95 @@ object MixOffline {
     }
 
     /**
+     * Whether a song of the mix is on the phone, from the signals that say so: [tracker] — the app's download store
+     * has it; [downloadUri] — the song's download row names the file it was written to; [folder] — a file of the
+     * user's own folder matches the song. Any one of the three is enough: with a folder of the user's own the store
+     * never learns of a download, and a file the app did not write has no row at all.
+     */
+    fun isOnPhone(tracker: Boolean, downloadUri: String?, folder: Boolean): Boolean =
+        tracker || !downloadUri.isNullOrBlank() || folder
+
+    /**
      * The mix the phone keeps: its songs that are on the phone, in the mix's order; null when no mix is kept.
      * The order is the index of the run, extended by the cached playlist; songs downloaded from the playlist by hand
-     * join it too. Blocking: the database.
+     * join it too. A song is on the phone by any of the signals of [isOnPhone]. Blocking: the database and the index
+     * of the user's folder.
      */
     fun localMix(context: Context): LocalMix? {
         val state = load()
         if (state.playlistId.isBlank()) return null
         val tracker = DownloadUtil.getDownloadTracker(context)
         val repository = DownloadRepository()
-        val cached = PlaylistRepository().cachedSongIds(state.playlistId)
-        val byHand = repository.allDownloads.filter { it.playlistId == state.playlistId && tracker.isDownloaded(it.id) }
-        return assembleMix(state, cached, byHand) { id -> if (tracker.isDownloaded(id)) repository.getDownload(id) else null }
+        val downloads = repository.allDownloads
+        val rows = downloads.associateBy { it.id }
+        val cachedSongs = AppDatabase.getInstance().playlistSongDao().getSongsForPlaylistSync(state.playlistId)
+            .map { cachedSong ->
+                Child(cachedSong.id).apply {
+                    title = cachedSong.title
+                    artist = cachedSong.artist
+                    album = cachedSong.album
+                    track = cachedSong.track
+                    coverArtId = cachedSong.coverArtId
+                    duration = cachedSong.duration
+                    albumId = cachedSong.albumId
+                    artistId = cachedSong.artistId
+                }
+            }
+        val cachedById = cachedSongs.associateBy { it.id }
+        val cached = cachedSongs.map { it.id }
+        val ownFolder = Preferences.getDownloadDirectoryUri() != null
+        // one folder lookup per song, and none at all without a folder of the user's own
+        val inFolder = HashMap<String, Boolean>()
+        fun folderHolds(id: String): Boolean = inFolder.getOrPut(id) {
+            if (!ownFolder) return@getOrPut false
+            val known = rows[id] ?: cachedById[id] ?: return@getOrPut false
+            ExternalAudioReader.getUri(known) != null
+        }
+        fun held(id: String): Boolean = isOnPhone(tracker.isDownloaded(id), rows[id]?.downloadUri, folderHolds(id))
+        fun heldSong(id: String): Child? = if (held(id)) rows[id] ?: cachedById[id] ?: Child(id) else null
+
+        val byHand = downloads.filter { it.playlistId == state.playlistId && held(it.id) }
+        val result = assembleMix(state, cached, byHand) { id -> heldSong(id) }
+
+        val trackerDownloaded = cached.count { tracker.isDownloaded(it) }
+        val roomDownloads = cached.count { tracker.isDownloaded(it) && rows[it] != null }
+        val states = downloads.groupingBy { it.downloadState }.eachCount().toSortedMap()
+        // [DownloadRepository.allDownloads] lists only the finished rows, and a row still queued or failed is the
+        // difference between a download whose file never arrived and one that was never written down at all: the
+        // mix's songs without a finished row are read one by one (normally none, so this costs nothing).
+        val withoutFinishedRow = cached.filter { rows[it] == null }
+        val unfinished = withoutFinishedRow.mapNotNull { id -> repository.getDownload(id) }
+        Log.d(
+            "MixOffline",
+            "localMix mixId=${state.mixId}, playlistId=${state.playlistId}, stateSongIds=${state.songIds.size}, " +
+                "owned=${state.owned.size}, cached=${cached.size}, byHand=${byHand.size}, " +
+                "songs=${result?.songs?.size}, total=${result?.total}, " +
+                "allDownloads=${downloads.size}, downloadsWithUri=${downloads.count { !it.downloadUri.isNullOrBlank() }}, " +
+                "downloadStates=$states, mixRows=${downloads.count { it.playlistId == state.playlistId }}, " +
+                "mixRowsWithUri=${downloads.count { it.playlistId == state.playlistId && !it.downloadUri.isNullOrBlank() }}, " +
+                "unfinishedRows=${unfinished.size}, unfinishedStates=${unfinished.groupingBy { it.downloadState }.eachCount().toSortedMap()}, " +
+                "unfinishedWithUri=${unfinished.count { !it.downloadUri.isNullOrBlank() }}, " +
+                "noRowAtAll=${withoutFinishedRow.size - unfinished.size}, " +
+                "trackerDownloaded=$trackerDownloaded, roomDownloads=$roomDownloads, " +
+                "roomUri=${cached.count { !rows[it]?.downloadUri.isNullOrBlank() }}, " +
+                "folderFiles=${if (ownFolder) folderFileCount(context) else 0}, " +
+                "folderFound=${cached.count { folderHolds(it) }}",
+        )
+        if (ownFolder) {
+            val safWithoutRows = cachedSongs.filter { folderHolds(it.id) && rows[it.id] == null }.map { it.id }
+            if (safWithoutRows.isNotEmpty()) {
+                Log.d("MixOffline", "localMix SAF files without Room rows: ${safWithoutRows.joinToString()}")
+            }
+        }
+        return result
+    }
+
+    /** How many files the user's folder holds now; 0 without one. Blocking: the folder (a diagnostic). */
+    private fun folderFileCount(context: Context): Int {
+        val uri = Preferences.getDownloadDirectoryUri() ?: return 0
+        return runCatching {
+            DocumentFile.fromTreeUri(context, Uri.parse(uri))?.let { ExternalAudioFiles.files(it).size } ?: 0
+        }.getOrDefault(0)
     }
 
     /** [state] with the songs [onPhone] gives, in the order of [State.songIds]; a song it does not give is left out. */

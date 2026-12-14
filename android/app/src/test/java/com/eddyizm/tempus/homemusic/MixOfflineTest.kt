@@ -242,6 +242,63 @@ class MixOfflineTest {
         assertEquals(4, mix.playlist.songCount)
     }
 
+    /**
+     * The phone of these tests as [MixOffline.isOnPhone] reads it: [tracker] — songs its download store has;
+     * [rows] — songs whose download row names a file; [folder] — songs with a file in the user's own folder.
+     */
+    private fun phone(
+        tracker: Set<String> = emptySet(),
+        rows: Set<String> = emptySet(),
+        folder: Set<String> = emptySet(),
+    ): (String) -> Child? = { id ->
+        Child(id).takeIf {
+            MixOffline.isOnPhone(
+                tracker = id in tracker,
+                downloadUri = "content://example/downloads/$id".takeIf { id in rows },
+                folder = id in folder,
+            )
+        }
+    }
+
+    @Test
+    fun theMixDownloadedByHandTodayShowsFromYesterdaysState() {
+        // the kept state still lists the mix of yesterday; today's mix was downloaded by hand from the playlist page
+        val state = State(mixId = 4, playlistId = "pl", title = "Микс дня", songIds = listOf("old-a", "old-b"))
+        val today = listOf("t1", "t2", "t3")
+        val mix = MixOffline.assembleMix(state, today, today.map { Child(it) }, phone(rows = today.toSet()))!!
+        assertEquals(today, mix.songs.map { it.id })
+    }
+
+    @Test
+    fun aFileInTheUsersFolderIsOnThePhoneWithoutADownloadRow() {
+        // the writer put the file in the user's own folder; the download store never hears of it, and no row names it
+        val state = State(4, playlistId = "pl", songIds = listOf("a", "b"))
+        val mix = MixOffline.assembleMix(state, emptyList(), emptyList(), phone(folder = setOf("b")))!!
+        assertEquals(listOf("b"), mix.songs.map { it.id })
+        assertEquals(2, mix.total)
+    }
+
+    @Test
+    fun aDownloadRowNamingAFileIsOnThePhoneWithoutTheDownloadStore() {
+        val state = State(4, playlistId = "pl", songIds = listOf("a", "b"))
+        val mix = MixOffline.assembleMix(state, emptyList(), emptyList(), phone(rows = setOf("a")))!!
+        assertEquals(listOf("a"), mix.songs.map { it.id })
+        // any one signal is enough, and none of them leaves the song on the phone
+        assertTrue(MixOffline.isOnPhone(tracker = true, downloadUri = null, folder = false))
+        assertTrue(MixOffline.isOnPhone(tracker = false, downloadUri = "content://example/a", folder = false))
+        assertTrue(MixOffline.isOnPhone(tracker = false, downloadUri = null, folder = true))
+        assertFalse(MixOffline.isOnPhone(tracker = false, downloadUri = null, folder = false))
+        assertFalse(MixOffline.isOnPhone(tracker = false, downloadUri = "", folder = false))
+        assertFalse(MixOffline.isOnPhone(tracker = false, downloadUri = " ", folder = false))
+    }
+
+    @Test
+    fun noMixIsShownWithoutItsPlaylistEvenWithTheSongsOnThePhone() {
+        val state = State(4, title = "Микс", songIds = listOf("a"))
+        assertNull(MixOffline.assembleMix(state, listOf("a"), listOf(Child("a")), phone(tracker = setOf("a"))))
+        assertNull(MixOffline.assemble(state, phone(rows = setOf("a"))))
+    }
+
     @Test
     fun aMixKnownOnlyFromTheCacheOrByHandIsStillShown() {
         val state = State(6, playlistId = "pl", title = "Микс")
