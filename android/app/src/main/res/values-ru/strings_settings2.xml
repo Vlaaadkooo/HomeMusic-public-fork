@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings2_section_account">Аккаунт</string>
+    <string name="settings2_section_library">Библиотека</string>
+    <string name="settings2_section_appearance">Оформление</string>
+    <string name="settings2_section_sound">Звук</string>
+    <string name="settings2_section_player">Плеер</string>
+    <string name="settings2_section_data_cache">Данные и кэш</string>
+    <string name="settings2_section_transcoding">Транскодирование</string>
+    <string name="settings2_section_integrations">Интеграции</string>
+    <string name="settings2_section_about">О приложении</string>
+    <string name="settings2_section_advanced">Дополнительно</string>
+    <string name="settings2_advanced_summary">Редко используемые настройки</string>
+    <string name="settings2_source_tempus_title">Tempus</string>
+    <string name="settings2_source_tempus_summary">Оригинальный open-source клиент</string>
+    <string name="settings2_source_homemusic_title">HomeMusic-public</string>
+    <string name="settings2_source_homemusic_summary">Форк HomeMusic и клиент Хаба</string>
+    <string name="settings2_source_homemusic_alt_title">HomeMusic-public (альт.)</string>
+    <string name="settings2_source_homemusic_alt_summary">Альтернативный снимок исходников HomeMusic</string>
+    <string name="settings2_about_gratitude">Спасибо сообществам Tempus и HomeMusic, которые поддерживают этот плеер.</string>
+</resources>

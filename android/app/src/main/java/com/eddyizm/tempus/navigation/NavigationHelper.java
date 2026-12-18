@@ -2,11 +2,13 @@ package com.eddyizm.tempus.navigation;
 
 import android.content.res.Configuration;
 import android.os.Build;
+import android.os.Bundle;
 import android.view.View;
 import android.view.Window;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.appcompat.app.ActionBarDrawerToggle;
 import androidx.appcompat.app.AppCompatActivity;
@@ -17,6 +19,7 @@ import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.media3.common.util.UnstableApi;
 import androidx.navigation.NavController;
 import androidx.navigation.NavDestination;
+import androidx.navigation.fragment.DialogFragmentNavigator;
 import androidx.navigation.fragment.NavHostFragment;
 import androidx.navigation.ui.NavigationUI;
 
@@ -61,18 +64,33 @@ public class NavigationHelper {
     public void syncWithBottomSheetBehavior(@NonNull BottomSheetBehavior<View> bottomSheetBehavior,
                                             @NonNull NavController navController) {
         navController.addOnDestinationChangedListener(
-                (controller, destination, arguments) -> {
-                    // React to the user clicking one of these on bottom-navbar/drawer
-                    boolean isTarget = isTargetDestination(destination);
-                    int currentState = bottomSheetBehavior.getState();
+                new NavController.OnDestinationChangedListener() {
+                    private NavDestination previousDestination;
 
-                    if (isTarget && currentState == BottomSheetBehavior.STATE_EXPANDED) {
-                        bottomSheetBehavior.setState(BottomSheetBehavior.STATE_COLLAPSED);
+                    @Override
+                    public void onDestinationChanged(@NonNull NavController controller,
+                                                     @NonNull NavDestination destination,
+                                                     @Nullable Bundle arguments) {
+                        boolean fromDialog = isDialogDestination(previousDestination);
+                        // React to the user clicking one of these on bottom-navbar/drawer
+                        boolean isTarget = isTargetDestination(destination);
+                        int currentState = bottomSheetBehavior.getState();
+
+                        if (!fromDialog && isTarget && currentState == BottomSheetBehavior.STATE_EXPANDED) {
+                            bottomSheetBehavior.setState(BottomSheetBehavior.STATE_COLLAPSED);
+                        }
+                        previousDestination = destination;
                     }
                 });
 
         NavigationUI.setupWithNavController(bottomNavigationView, navController);
         NavigationUI.setupWithNavController(navigationView, navController);
+    }
+
+    private static boolean isDialogDestination(NavDestination destination) {
+        return destination != null &&
+                (destination.getId() == R.id.songBottomSheetDialog ||
+                        destination instanceof DialogFragmentNavigator.Destination);
     }
 
     @Contract(pure = true)

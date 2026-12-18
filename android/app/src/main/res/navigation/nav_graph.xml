@@ -161,9 +161,9 @@
     </fragment>
     <fragment
         android:id="@+id/settingsFragment"
-        android:name="com.eddyizm.tempus.ui.fragment.SettingsFragment"
+        android:name="com.eddyizm.tempus.ui.fragment.SettingsFragment2"
         android:label="SettingsFragment"
-        tools:layout="@layout/fragment_settings">
+        tools:layout="@layout/fragment_settings2">
         <action
             android:id="@+id/action_settingsFragment_to_loginFragment"
             app:destination="@id/loginFragment"
