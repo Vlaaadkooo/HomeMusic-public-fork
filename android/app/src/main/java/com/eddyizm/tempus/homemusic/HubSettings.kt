@@ -75,10 +75,6 @@ object HubSettings {
                 true
             }
         }
-        fragment.findPreference<Preference>(HubConfig.PREF_DISLIKES)?.setOnPreferenceClickListener {
-            NavHostFragment.findNavController(fragment).navigate(R.id.action_settingsFragment_to_dislikedSongsFragment)
-            true
-        }
         fragment.findPreference<Preference>(HubConfig.PREF_SYNC_CENTER)?.setOnPreferenceClickListener {
             NavHostFragment.findNavController(fragment).navigate(R.id.action_settingsFragment_to_syncCenterFragment)
             true

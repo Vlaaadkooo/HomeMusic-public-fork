@@ -196,6 +196,7 @@
     <string name="github_update_dialog_positive_button">Скачать</string>
     <string name="github_update_dialog_summary">На GitHub доступна новая версия.</string>
     <string name="github_update_dialog_title">Доступно обновление</string>
+    <string name="github_update_downloading">Загрузка обновления</string>
     <string name="home_rearrangement_dialog_negative_button">Отмена</string>
     <string name="home_rearrangement_dialog_neutral_button">Сброс</string>
     <string name="home_rearrangement_dialog_positive_button">Сохранить</string>

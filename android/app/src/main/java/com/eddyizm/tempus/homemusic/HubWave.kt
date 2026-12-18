@@ -166,9 +166,10 @@ object HubWave {
         }
     }
 
-    /** The wave plays on [player] now: its queue is the wave's to keep going ([QueueAhead] stays out of it). */
+    /** The wave plays on [player] now: its queue is the wave's to keep going ([QueueAhead] stays out of it).
+     *  Offline the wave cannot refill, so it yields to the local downloaded-tracks queue. */
     @JvmStatic
-    fun owns(player: Player): Boolean = session?.isWave(player.currentMediaItem?.mediaId) == true
+    fun owns(player: Player): Boolean = session?.isWave(player.currentMediaItem?.mediaId) == true && !HomeOffline.offlineNow()
 
     /** The user waits on the loading page after the last track ([QueueAhead.requestNext]). */
     @JvmStatic
@@ -220,6 +221,7 @@ object HubWave {
     }
 
     private fun ask() {
+        if (HomeOffline.offlineNow()) return
         val wave = session ?: return
         if (wave.inFlight) {
             wave.again = true

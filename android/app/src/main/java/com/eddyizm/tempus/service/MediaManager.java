@@ -21,8 +21,14 @@ import androidx.media3.session.SessionCommand;
 import androidx.media3.session.SessionResult;
 
 import com.eddyizm.tempus.App;
+import com.eddyizm.tempus.model.Download;
+import com.eddyizm.tempus.repository.DownloadRepository;
+import com.eddyizm.tempus.util.ExternalAudioReader;
 import com.eddyizm.tempus.database.dao.QueueDao;
 import com.eddyizm.tempus.util.OfflinePackageStore;
+import com.eddyizm.tempus.homemusic.HomeOffline;
+import com.eddyizm.tempus.homemusic.OfflineQueue;
+import com.eddyizm.tempus.homemusic.HomeMusic;
 import com.eddyizm.tempus.homemusic.HubPlays;
 import com.eddyizm.tempus.homemusic.HubTracks;
 import com.eddyizm.tempus.homemusic.QueueAhead;
@@ -51,6 +57,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -709,6 +716,10 @@ public class MediaManager {
     public static void continuousPlay(MediaItem mediaItem,
                                       QueueTarget queueTarget,
                                       @Nullable Runnable onComplete) {
+        if (HomeOffline.offlineNow()) {
+            continuousPlayOffline(mediaItem, queueTarget, onComplete);
+            return;
+        }
         if (continuousPlayIsRunning.get() || !Preferences.isInstantMixUsable()) {
             Log.d(TAG, "Continuous Play: already running");
             if (onComplete != null) onComplete.run();
@@ -793,6 +804,130 @@ public class MediaManager {
                     QueueAhead.extended(queueTarget.livePlayer(), -1, 0);
                 }
             }
+        });
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    public static void continuousPlayOffline(MediaItem mediaItem, QueueTarget queueTarget) {
+        continuousPlayOffline(mediaItem, queueTarget, null);
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    public static void continuousPlayOffline(MediaItem mediaItem,
+                                            QueueTarget queueTarget,
+                                            @Nullable Runnable onComplete) {
+        if (continuousPlayIsRunning.get()) {
+            Log.d(TAG, "Continuous Play (offline): already running");
+            if (onComplete != null) onComplete.run();
+            return;
+        }
+        Player player = queueTarget.livePlayer();
+        if (player == null) {
+            if (onComplete != null) onComplete.run();
+            return;
+        }
+        Log.d(TAG, "Continuous Play (offline)");
+
+        continuousPlayIsRunning.set(true);
+
+        // keep only NUMBER_TRACKS_KEEP_IN_QUEUE items in queue before starting continuous play
+        int numberOfTracksKeepInQueue = Preferences.getNumberOfTracksKeepInQueue();
+        int currentIndex = player.getCurrentMediaItem() != null
+                ? player.getCurrentMediaItemIndex()
+                : 0;
+        int firstToKeep = player.getShuffleModeEnabled() ? 0 : Math.max(0, currentIndex - numberOfTracksKeepInQueue);
+        if (firstToKeep > 0) {
+            Log.d(TAG, "Continuous Play (offline): purging " + firstToKeep + " old items from queue");
+            removeRange(queueTarget, 0, firstToKeep);
+        }
+
+        final String currentId = mediaItem.mediaId;
+        final String currentAlbumId = mediaItem.mediaMetadata.extras != null
+                ? mediaItem.mediaMetadata.extras.getString("albumId")
+                : null;
+        final String currentArtistId = mediaItem.mediaMetadata.extras != null
+                ? mediaItem.mediaMetadata.extras.getString("artistId")
+                : null;
+        final String currentGenre = mediaItem.mediaMetadata.extras != null
+                ? mediaItem.mediaMetadata.extras.getString("genre")
+                : (mediaItem.mediaMetadata.genre != null ? mediaItem.mediaMetadata.genre.toString() : null);
+
+        HomeMusic.io.execute(() -> {
+            List<Download> downloads;
+            try {
+                downloads = new DownloadRepository().getAllDownloads();
+            } catch (Exception e) {
+                Log.w(TAG, "Continuous Play (offline): download scan failed", e);
+                downloads = new ArrayList<>();
+            }
+
+            boolean ownFolder = Preferences.getDownloadDirectoryUri() != null;
+            com.eddyizm.tempus.service.DownloaderManager tracker = null;
+            try {
+                tracker = com.eddyizm.tempus.util.DownloadUtil.getDownloadTracker(App.getContext());
+            } catch (Exception ignored) {
+            }
+
+            final Set<String> queuedIds = new HashSet<>();
+            Player p0 = queueTarget.livePlayer();
+            if (p0 != null) {
+                for (int i = 0; i < p0.getMediaItemCount(); i++) {
+                    queuedIds.add(p0.getMediaItemAt(i).mediaId);
+                }
+            }
+            queuedIds.add(currentId);
+
+            // which downloads the tracker / the user's folder actually hold
+            final Set<String> trackedIds = new HashSet<>();
+            final Set<String> folderIds = new HashSet<>();
+            if (tracker != null) {
+                for (Download d : downloads) {
+                    if (d != null && d.getId() != null && tracker.isDownloaded(d.getId())) trackedIds.add(d.getId());
+                }
+            }
+            if (ownFolder) {
+                for (Download d : downloads) {
+                    if (d == null || d.getId() == null) continue;
+                    try {
+                        if (com.eddyizm.tempus.util.ExternalAudioReader.getUri(d) != null) folderIds.add(d.getId());
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+
+            List<Download> selected = com.eddyizm.tempus.homemusic.OfflineQueue.build(
+                    downloads, currentId, currentAlbumId, currentArtistId, currentGenre,
+                    queuedIds, ownFolder, trackedIds, folderIds, 25);
+            final List<Child> candidates = new ArrayList<>(selected);
+
+            HomeMusic.main.post(() -> {
+                try {
+                    Player pl = queueTarget.livePlayer();
+                    if (pl == null) {
+                        continuousPlayIsRunning.set(false);
+                        if (onComplete != null) onComplete.run();
+                        return;
+                    }
+                    List<Child> filtered = dedupAgainstQueue(candidates, queueTarget);
+                    if (filtered.isEmpty()) {
+                        Log.w(TAG, "Continuous Play (offline): no new tracks");
+                        continuousPlayIsRunning.set(false);
+                        QueueAhead.extended(queueTarget.livePlayer(), -1, 0);
+                        if (onComplete != null) onComplete.run();
+                        return;
+                    }
+                    Log.d(TAG, "Continuous Play (offline): adding " + filtered.size() + " tracks");
+                    int at = enqueueAfterLast(queueTarget, filtered);
+                    continuousPlayIsRunning.set(false);
+                    QueueAhead.extended(queueTarget.livePlayer(), at, filtered.size());
+                    if (onComplete != null) onComplete.run();
+                } catch (Exception e) {
+                    Log.e(TAG, "Continuous Play (offline) failed", e);
+                    continuousPlayIsRunning.set(false);
+                    QueueAhead.extended(queueTarget.livePlayer(), -1, 0);
+                    if (onComplete != null) onComplete.run();
+                }
+            });
         });
     }
 

@@ -100,6 +100,12 @@ object QueueAhead {
             return
         }
         val seed = seed(player) ?: return
+        if (HomeOffline.offlineNow()) {
+            // offline: build the next tracks from the downloads, no Hub/Navidrome and no 10 s throttle
+            Log.d(TAG, "$left track(s) ahead: offline continuous play from ${seed.mediaId}")
+            MediaManager.continuousPlayOffline(seed, target)
+            return
+        }
         if (!Preferences.isInstantMixUsable()) {
             main.postDelayed(retry, RETRY_MS)
             return

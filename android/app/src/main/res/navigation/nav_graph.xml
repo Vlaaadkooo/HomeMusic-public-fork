@@ -113,6 +113,9 @@
         <action
             android:id="@+id/action_libraryFragment_to_indexFragment"
             app:destination="@id/indexFragment" />
+        <action
+            android:id="@+id/action_libraryFragment_to_dislikedSongsFragment"
+            app:destination="@id/dislikedSongsFragment" />
     </fragment>
     <fragment
         android:id="@+id/downloadFragment"
@@ -169,9 +172,6 @@
         <action
             android:id="@+id/action_settingsFragment_to_equalizerFragment"
             app:destination="@id/equalizerFragment" />
-        <action
-            android:id="@+id/action_settingsFragment_to_dislikedSongsFragment"
-            app:destination="@id/dislikedSongsFragment" />
         <action
             android:id="@+id/action_settingsFragment_to_syncCenterFragment"
             app:destination="@id/syncCenterFragment" />

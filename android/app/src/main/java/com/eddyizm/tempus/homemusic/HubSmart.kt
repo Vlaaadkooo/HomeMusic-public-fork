@@ -337,6 +337,7 @@ object HubSmart {
     @JvmStatic
     fun owns(player: Player): Boolean {
         val s = session ?: return false
+        if (HomeOffline.offlineNow()) return false
         val id = player.currentMediaItem?.mediaId
         return s.isRec(id) || s.isOwn(id)
     }
@@ -354,6 +355,7 @@ object HubSmart {
             ?.let(SmartContexts::hubId)
 
     private fun ask() {
+        if (HomeOffline.offlineNow()) return
         val smart = session ?: return
         if (smart.inFlight) {
             smart.again = true

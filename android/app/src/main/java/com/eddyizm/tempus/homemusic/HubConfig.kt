@@ -22,7 +22,6 @@ object HubConfig {
     const val PREF_OFFLINE = "homemusic_offline_mode"
     const val PREF_MIX_REFRESH = "homemusic_mix_refresh"
     const val PREF_MIX_CLEAR = "homemusic_mix_clear"
-    const val PREF_DISLIKES = "homemusic_dislikes"
     const val PREF_SYNC_CENTER = "homemusic_sync_center"
     const val PREF_OFFLINE_CLEAR = "homemusic_offline_clear"
 

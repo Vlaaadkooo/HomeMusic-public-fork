@@ -29,6 +29,7 @@ import com.eddyizm.tempus.helper.recyclerview.CustomLinearSnapHelper;
 import com.eddyizm.tempus.homemusic.HomeLibrary;
 import com.eddyizm.tempus.homemusic.HomePlaylistCardAdapter;
 import com.eddyizm.tempus.homemusic.HomePlaylistCards;
+import com.eddyizm.tempus.homemusic.HubConfig;
 import com.eddyizm.tempus.interfaces.ClickCallback;
 import com.eddyizm.tempus.navigation.NavigationController;
 import com.eddyizm.tempus.repository.PlaylistRepository;
@@ -125,6 +126,9 @@ public class LibraryFragment extends Fragment implements ClickCallback {
 
     private void init() {
         HomeLibrary.bindLikedSongs(this, bind.libraryLikedSongsRow);
+        bind.libraryDislikedSongsRow.setVisibility(HubConfig.isEnabled() ? View.VISIBLE : View.GONE);
+        bind.libraryDislikedSongsRow.setOnClickListener(v ->
+                activity.navController.navigate(R.id.action_libraryFragment_to_dislikedSongsFragment));
         bind.musicFolderHideTextViewClickable.setOnClickListener(v -> hideMusicFolders(null));
 
         bind.albumCatalogueTextViewClickable.setOnClickListener(v -> activity.navController.navigate(R.id.action_libraryFragment_to_albumCatalogueFragment));

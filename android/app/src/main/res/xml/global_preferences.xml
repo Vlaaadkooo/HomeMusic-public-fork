@@ -68,11 +68,6 @@
             android:title="@string/homemusic_settings_mix_clear" />
 
         <Preference
-            android:key="homemusic_dislikes"
-            android:title="@string/homemusic_disliked_songs"
-            android:summary="@string/homemusic_settings_disliked_summary" />
-
-        <Preference
             android:key="homemusic_sync_center"
             android:title="@string/homemusic_sync_center"
             android:summary="@string/homemusic_sync_center_summary" />
