@@ -9,12 +9,14 @@ import android.util.Log
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
 import com.bumptech.glide.Glide
+import com.eddyizm.tempus.homemusic.HomeServerStatus
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 // Custom BitmapLoader that returns immediateFuture on cache hits. Works around
 // Media3 MediaSessionLegacyStub pushing an initial setMetadata(bitmap=null) to
@@ -29,6 +31,10 @@ class SyncBitmapLoader(
 
     private val cache = LruCache<Uri, Bitmap>(CACHE_SIZE)
     private val executor: ExecutorService = Executors.newFixedThreadPool(2)
+    // Kept apart from the network pool: a dead server can leave network artwork
+    // requests waiting on their timeout, and offline cache-only reads must not queue behind them.
+    private val offlineLoadExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val offlinePrewarmExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
     override fun supportsMimeType(mimeType: String): Boolean {
         return mimeType.startsWith("image/")
@@ -52,13 +58,11 @@ class SyncBitmapLoader(
             return Futures.immediateFuture(it)
         }
         val future = SettableFuture.create<Bitmap>()
-        executor.execute {
+        val offline = HomeServerStatus.isEffectiveOffline()
+        executorFor(offline, prewarm = false).execute {
+            val cacheOnly = offline || HomeServerStatus.isEffectiveOffline()
             try {
-                val bitmap = Glide.with(context)
-                    .asBitmap()
-                    .load(uri)
-                    .submit(MAX_ART_SIZE, MAX_ART_SIZE)
-                    .get()
+                val bitmap = loadSync(uri, cacheOnly)
                 cache.put(uri, bitmap)
                 future.set(bitmap)
             } catch (e: Exception) {
@@ -70,27 +74,53 @@ class SyncBitmapLoader(
 
     fun prewarm(uri: Uri) {
         if (cache.get(uri) != null) return
-        executor.execute {
+        val offline = HomeServerStatus.isEffectiveOffline()
+        executorFor(offline, prewarm = true).execute {
             if (cache.get(uri) != null) return@execute
+            val cacheOnly = offline || HomeServerStatus.isEffectiveOffline()
             try {
-                val bitmap = Glide.with(context)
-                    .asBitmap()
-                    .load(uri)
-                    .submit(MAX_ART_SIZE, MAX_ART_SIZE)
-                    .get()
+                val bitmap = loadSync(uri, cacheOnly)
                 cache.put(uri, bitmap)
             } catch (_: Exception) {
             }
         }
     }
 
+    private fun executorFor(offline: Boolean, prewarm: Boolean): ExecutorService = when {
+        !offline -> executor
+        prewarm -> offlinePrewarmExecutor
+        else -> offlineLoadExecutor
+    }
+
+    /**
+     * Offline the artwork may only come from Glide's cache; a miss fails instead of touching the
+     * network, and a request that joins an older network fetch is abandoned quickly.
+     */
+    private fun loadSync(uri: Uri, offline: Boolean): Bitmap {
+        val builder = Glide.with(context).asBitmap().load(uri)
+        if (offline) {
+            builder.onlyRetrieveFromCache(true)
+        }
+        val future = builder.submit(MAX_ART_SIZE, MAX_ART_SIZE)
+        return try {
+            if (offline) future.get(OFFLINE_LOAD_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            else future.get()
+        } catch (e: Exception) {
+            if (offline) future.cancel(true)
+            throw e
+        }
+    }
+
     fun shutdown() {
         executor.shutdown()
+        offlineLoadExecutor.shutdown()
+        offlinePrewarmExecutor.shutdown()
     }
 
     companion object {
         private const val TAG = "SyncBitmapLoader"
         private const val CACHE_SIZE = 20
+        private const val OFFLINE_LOAD_TIMEOUT_MS = 1_000L
         // Cap decode dimensions: album art over AVRCP only needs a modest cover
         // image, and bounding this keeps the LRU cache's worst-case heap small.
         private const val MAX_ART_SIZE = 512

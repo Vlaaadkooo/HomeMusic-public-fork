@@ -83,7 +83,7 @@ object QueuePreloader {
             return
         }
 
-        val uris = collectUpcomingStreamUris(appContext, player, count, economy)
+        val uris = collectUpcomingStreamUris(player, count, economy)
 
         val myGeneration: Int
         synchronized(this) {
@@ -101,8 +101,10 @@ object QueuePreloader {
         if (uris.isEmpty()) return
 
         executor.execute {
+            val tracker = DownloadUtil.getDownloadTracker(appContext)
             for (head in uris) {
                 if (generation.get() != myGeneration) return@execute
+                if (tracker.isDownloaded(head.mediaId)) continue
                 if (isCached(appContext, head)) continue
                 cacheTrack(appContext, head, myGeneration)
             }
@@ -123,9 +125,9 @@ object QueuePreloader {
     }
 
     /** A next track to pre-cache: its first [bytes]. */
-    private data class Head(val uri: Uri, val bytes: Long)
+    private data class Head(val mediaId: String, val uri: Uri, val bytes: Long)
 
-    private fun collectUpcomingStreamUris(context: Context, player: Player, count: Int, economy: Boolean): List<Head> {
+    private fun collectUpcomingStreamUris(player: Player, count: Int, economy: Boolean): List<Head> {
         val timeline = player.currentTimeline
         if (timeline.isEmpty) return emptyList()
 
@@ -144,8 +146,6 @@ object QueuePreloader {
             val type = mediaItem.mediaMetadata.extras?.getString("type")
             if (type == Constants.MEDIA_TYPE_RADIO || mediaItem.mediaId.startsWith("ir-")) continue
 
-            if (DownloadUtil.getDownloadTracker(context).isDownloaded(mediaItem.mediaId)) continue
-
             val uri = mediaItem.localConfiguration?.uri
                 ?: mediaItem.requestMetadata.mediaUri
                 ?: continue
@@ -157,7 +157,7 @@ object QueuePreloader {
             val bitrate = mediaItem.mediaMetadata.extras?.getInt("bitrate") ?: 0
             // the Hub's light variant (Opus 160) is lighter than the file the song says it is
             val light = HubLight.isLightKey(StreamingCacheKeyFactory().buildCacheKey(DataSpec.Builder().setUri(uri).build()))
-            uris.add(Head(uri, QueueLoading.headBytes(HubLight.headKbps(bitrate, light), economy)))
+            uris.add(Head(mediaItem.mediaId, uri, QueueLoading.headBytes(HubLight.headKbps(bitrate, light), economy)))
         }
 
         return uris

@@ -35,11 +35,17 @@ object HubConfig {
     private fun prefs(): SharedPreferences = App.getInstance().preferences
 
     fun selectServer(music: String, hub: String) {
-        val sameMusic = LocalServers.same(prefs().getString(PREF_MUSIC_SERVER, null), music)
+        val oldMusic = prefs().getString(PREF_MUSIC_SERVER, null)
+        val oldHub = prefs().getString(PREF_HUB_URL, null)
+        val sameMusic = LocalServers.same(oldMusic, music)
+        val sameHub = LocalServers.same(oldHub, hub)
         val edit = prefs().edit().putString(PREF_MUSIC_SERVER, music).putString(PREF_HUB_URL, hub)
         // The home address survives a sign-in to the same server; another server starts from the build's default.
         if (!sameMusic) edit.remove(PREF_HUB_LOCAL_URL)
         edit.apply()
+        if (isEnabled() && ((oldMusic != null && !sameMusic) || (oldHub != null && !sameHub))) {
+            HubDislikes.clearMarks()
+        }
         HubClient.invalidate()
     }
 

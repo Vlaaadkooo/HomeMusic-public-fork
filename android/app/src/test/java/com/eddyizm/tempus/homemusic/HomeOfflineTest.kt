@@ -1,6 +1,8 @@
 package com.eddyizm.tempus.homemusic
 
 import androidx.media3.exoplayer.offline.Download
+import com.eddyizm.tempus.App
+import com.eddyizm.tempus.model.Download as StoredDownload
 import com.eddyizm.tempus.subsonic.models.AlbumID3
 import com.eddyizm.tempus.subsonic.models.ArtistID3
 import com.eddyizm.tempus.subsonic.models.ArtistWithAlbumsID3
@@ -11,6 +13,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.Mockito.mockStatic
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
+import java.io.File
+import java.nio.file.Files
 
 class HomeOfflineTest {
     // As Navidrome gives them: a song's parent is its album, the album folder's parent its artist.
@@ -209,5 +216,50 @@ class HomeOfflineTest {
         assertEquals(listOf("s1", "s3", "s9"), HomeOffline.songsBy("кино", downloads).map { it.id })
         assertTrue(HomeOffline.songsBy(null, downloads).isEmpty())
         assertTrue(HomeOffline.songsBy("Аквариум", downloads).isEmpty())
+    }
+
+    @Test
+    fun offlineListsUseALocalCoverFileInsteadOfTheServerCoverId() {
+        val root = Files.createTempDirectory("home-offline-covers").toFile()
+        try {
+            val covers = File(root, "offline_covers").apply { mkdirs() }
+            File(covers, "al-1").writeBytes(byteArrayOf(1))
+            val context = mock<android.content.Context>()
+            whenever(context.applicationContext).thenReturn(context)
+            whenever(context.filesDir).thenReturn(root)
+
+            mockStatic(App::class.java).use { app ->
+                app.`when`<android.content.Context> { App.getContext() }.thenReturn(context)
+                fun downloaded(song: Child, localId: String?) = StoredDownload(song).apply {
+                    offlineCoverId = localId
+                }
+                val onPhone = listOf(
+                    downloaded(song("s1", "Группа крови", "al-1", "Кино", "ar-1", track = 1), "oc_al-1"),
+                    downloaded(song("s9", "Звезда по имени Солнце", "al-2", "Кино", "ar-1", track = 2), null),
+                )
+
+                val folder = HomeOffline.directoryOf("ar-1", onPhone)!!
+                assertEquals("oc_al-1", folder.children!!.first { it.id == "al-1" }.coverArtId)
+                assertEquals("al-al-2", folder.children!!.first { it.id == "al-2" }.coverArtId)
+
+                val albums = HomeOffline.albumsOnPhone(
+                    listOf(AlbumID3(id = "al-1", name = "Группа крови", coverArtId = "al-al-1", songCount = 11)),
+                    onPhone,
+                )
+                assertEquals("oc_al-1", albums.first { it.id == "al-1" }.coverArtId)
+                assertEquals(11, albums.first { it.id == "al-1" }.songCount)
+                assertEquals("al-al-2", albums.first { it.id == "al-2" }.coverArtId)
+
+                val artists = HomeOffline.artistsOf(
+                    listOf(ArtistID3(id = "ar-1", name = "Кино", coverArtId = "ar-1-cover")),
+                    onPhone,
+                )
+                assertEquals("oc_al-1", artists.first { it.id == "ar-1" }.coverArtId)
+                val built = HomeOffline.albumsOnPhone(null, onPhone)
+                assertEquals("oc_al-1", built.first { it.id == "al-1" }.coverArtId)
+            }
+        } finally {
+            root.deleteRecursively()
+        }
     }
 }

@@ -99,9 +99,8 @@ object HubPlays {
             HubWave.onEvent(event)
             HubSmart.onEvent(event)
         }
-        // A like or a dislike is read back on the next cold start by HubDislikes: it goes to the outbox file
-        // before the tap returns, so killing the process right after it cannot lose the mark. The store is
-        // synchronized and writes the file through fsync + rename; the flush itself stays on the worker.
+        // A dislike reaches the Hub from the outbox: it goes to the file before the tap returns, so killing the
+        // process right after it cannot lose the event. The mark itself is kept by HubDislikes in its own file.
         if (event.kind == PlayEvent.DISLIKE || event.kind == PlayEvent.UNDISLIKE) {
             try {
                 store.add(event)

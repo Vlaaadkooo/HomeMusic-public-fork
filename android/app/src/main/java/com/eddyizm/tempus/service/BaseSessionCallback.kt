@@ -194,6 +194,7 @@ open class BaseSessionCallback(
         }
 
         override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+            NotificationTiming.metadataSent(mediaMetadata.extras?.getString("id"), mediaMetadata.title)
             currentSession?.let { updateMediaNotificationCustomLayout(it) }
         }
 

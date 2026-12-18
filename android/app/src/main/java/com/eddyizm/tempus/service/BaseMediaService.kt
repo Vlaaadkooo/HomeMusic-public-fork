@@ -31,7 +31,9 @@ import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import androidx.media3.extractor.metadata.vorbis.VorbisComment
 import com.eddyizm.tempus.homemusic.HubPlays
 import com.eddyizm.tempus.homemusic.QueueAhead
+import com.eddyizm.tempus.homemusic.HomeServerStatus
 import com.eddyizm.tempus.homemusic.HomeTraffic
+import com.eddyizm.tempus.homemusic.QueueRemap
 import com.eddyizm.tempus.homemusic.QueueLoading
 import com.eddyizm.tempus.homemusic.HubSmart
 import com.eddyizm.tempus.homemusic.HubWave
@@ -353,6 +355,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 Log.d(TAG, "onMediaItemTransition" + player.currentMediaItemIndex)
                 if (mediaItem == null) return
+                NotificationTiming.transition(mediaItem.mediaId, reason)
                 ReplayGainUtil.applyGain(player, mediaItem)
 
                 // --- Add for AA : Constants.AA_START_INDEX if présent ---
@@ -925,7 +928,63 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(
             networkCallback
         )
+        HomeServerStatus.addOfflineListener(offlineListener)
         updateMediaItems(mediaLibrarySession.player)
+    }
+
+    // HomeMusic: the app went offline while the queue had been built online (server unreachable,
+    // forced offline, no network). Its items still carry stream URLs, and offline a stream URL
+    // only gives the cached head (QueueLoading.HEAD_S) and stalls.
+    private val offlineListener: () -> Unit = {
+        if (!serviceDestroyed) remapQueueFromDownloads(mediaLibrarySession.player)
+    }
+
+    /**
+     * Re-maps the queue from the playing item on from the downloads on the phone: items with a
+     * copy there switch to its local URI, the rest stay as they are (they cannot play offline
+     * anyway). The playing item keeps its position.
+     */
+    private fun remapQueueFromDownloads(player: Player) {
+        val current = player.currentMediaItemIndex
+        if (current == C.INDEX_UNSET || current >= player.mediaItemCount) return
+
+        val itemsToProcess = (current until player.mediaItemCount).map { i ->
+            Pair(i, player.getMediaItemAt(i))
+        }
+        val position = player.currentPosition
+
+        val delegate = Executors.newSingleThreadExecutor()
+        val executor = MoreExecutors.listeningDecorator(delegate)
+        val future: ListenableFuture<List<Pair<Int, MediaItem>>> = executor.submit(Callable {
+            val mapped = itemsToProcess.map { (_, old) -> MappingUtil.mapMediaItem(old) }
+            val queuedUris = itemsToProcess.map { it.second.requestMetadata.mediaUri?.toString() }
+            val mappedUris = mapped.map { it.requestMetadata.mediaUri?.toString() }
+            QueueRemap.replaceOffsets(queuedUris, mappedUris).map { offset ->
+                Pair(itemsToProcess[offset].first, mapped[offset])
+            }
+        })
+        delegate.shutdown()
+
+        Futures.addCallback(future, object : FutureCallback<List<Pair<Int, MediaItem>>> {
+            override fun onSuccess(updates: List<Pair<Int, MediaItem>>) {
+                widgetUpdateHandler.post {
+                    if (serviceDestroyed) return@post
+                    var reseek = false
+                    updates.forEach { (i, mapped) ->
+                        if (i < player.mediaItemCount
+                            && player.getMediaItemAt(i).mediaId == mapped.mediaId) {
+                            player.replaceMediaItem(i, mapped)
+                            if (i == current) reseek = true
+                        }
+                    }
+                    if (reseek && position > 0) player.seekTo(current, position)
+                }
+            }
+
+            override fun onFailure(t: Throwable) {
+                Log.e(TAG, "remapQueueFromDownloads failed", t)
+            }
+        }, MoreExecutors.directExecutor())
     }
 
     private fun initializeLoadControl(): DefaultLoadControl {
@@ -943,6 +1002,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
 
     private fun releaseNetworkCallback() {
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networkCallback)
+        HomeServerStatus.removeOfflineListener(offlineListener)
     }
 
     private fun updateWidget(player: Player) {
@@ -1000,8 +1060,8 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
         
         if (radioHeaderCheckScheduled) return
         
-        // Check immediately, then periodically
-        checkRadioHttpHeaders()
+        // Check immediately off the main thread, then periodically
+        radioHeaderCheckExecutor.execute(radioHeaderCheckRunnable)
         radioHeaderCheckFuture = radioHeaderCheckExecutor.scheduleWithFixedDelay(
             radioHeaderCheckRunnable,
             RADIO_HEADER_CHECK_INTERVAL_SECONDS,
@@ -1179,6 +1239,9 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
                 if (economyNow != economyBefore) {
                     widgetUpdateHandler.post { QueuePreloader.preload(this@BaseMediaService, mediaLibrarySession.player) }
                 }
+                // The server can become unreachable without the transport changing (the link
+                // stays up, only the home network is gone).
+                widgetUpdateHandler.post { HomeServerStatus.syncOffline() }
                 return
             }
             lastTransport = transport
@@ -1191,10 +1254,18 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
 
             widgetUpdateHandler.post {
                 if (serviceDestroyed) return@post
+                HomeServerStatus.syncOffline()
                 if (resolvable) updateMediaItems(mediaLibrarySession.player)
                 // preload() evaluates the network itself, and runs on every transport change,
                 // including one the queue is not resolved against, since it gates on metered.
                 QueuePreloader.preload(this@BaseMediaService, mediaLibrarySession.player)
+            }
+        }
+
+        override fun onLost(network: Network) {
+            // No network at all: the app is offline, so re-map the queue from the downloads.
+            widgetUpdateHandler.post {
+                if (!serviceDestroyed) HomeServerStatus.syncOffline()
             }
         }
     }

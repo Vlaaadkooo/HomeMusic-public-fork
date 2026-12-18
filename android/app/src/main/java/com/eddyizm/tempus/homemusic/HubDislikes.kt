@@ -16,6 +16,7 @@ import com.eddyizm.tempus.subsonic.models.Child
 import com.eddyizm.tempus.subsonic.utils.CacheUtil
 import com.eddyizm.tempus.ui.activity.MainActivity
 import com.eddyizm.tempus.util.Constants
+import com.eddyizm.tempus.util.Preferences
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.snackbar.Snackbar
 import com.google.common.util.concurrent.MoreExecutors
@@ -25,18 +26,31 @@ import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** The marks that are still in the outbox: the newest event of a track wins. */
-internal fun dislikedIdsOf(events: List<PlayEvent>): Set<String> {
-    val disliked = HashSet<String>()
+/** The marks an outbox carries: the newest event of a track wins. */
+internal fun dislikedMarksOf(events: List<PlayEvent>): Map<String, Long> {
+    val disliked = HashMap<String, Long>()
     for (event in events) {
         if (event.rejected != null) continue
         val target = event.ref?.let { HubTracks.ID_PREFIX + it } ?: event.ndSongId ?: continue
+        val at = parseHubTime(event.ts)
+        val known = disliked[target]
+        if (known != null && at < known) continue
         when (event.kind) {
-            PlayEvent.DISLIKE -> disliked.add(target)
+            PlayEvent.DISLIKE -> disliked[target] = at
             PlayEvent.UNDISLIKE -> disliked.remove(target)
         }
     }
     return disliked
+}
+
+internal fun dislikedIdsOf(events: List<PlayEvent>): Set<String> = dislikedMarksOf(events).keys
+
+/** Converts the Hub's rows into local marks: both ids of a track stay together, newest created_at wins on merge. */
+internal fun dislikeMarksOf(dislikes: List<DislikeOut>): List<DislikeMark> = dislikes.mapNotNull { dislike ->
+    val targets = LinkedHashSet<String>()
+    dislike.ref?.trim()?.takeIf { it.isNotEmpty() }?.let { targets.add(HubTracks.ID_PREFIX + it) }
+    dislike.ndSongId?.trim()?.takeIf { it.isNotEmpty() }?.let(targets::add)
+    if (targets.isEmpty()) null else DislikeMark(targets, parseHubTime(dislike.createdAt))
 }
 
 /**
@@ -47,6 +61,9 @@ internal fun dislikedIdsOf(events: List<PlayEvent>): Set<String> {
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 object HubDislikes {
     private const val TAG = "HubDislikes"
+
+    // a file of the phone (ExternalAudioMatch.localId): the Hub has no track for it
+    private const val LOCAL_ID_PREFIX = "local:"
 
     // a mark and its undo reach the Hub in the order they were made
     private val serial = Executors.newSingleThreadExecutor()
@@ -86,6 +103,8 @@ object HubDislikes {
 
     @JvmStatic
     fun applies(song: Child?): Boolean = HubConfig.isEnabled() && song != null && song.id.isNotEmpty() &&
+        // a file of the phone (ExternalAudioMatch.localId) has no Hub track: a dislike of it would be lost
+        !song.id.startsWith(LOCAL_ID_PREFIX) &&
         song.type != Constants.MEDIA_TYPE_PODCAST && song.type != Constants.MEDIA_TYPE_RADIO
 
     /** The «Не нравится» row of the track menu. */
@@ -144,7 +163,7 @@ object HubDislikes {
         }
     }
 
-    /** The stale mark of an offline dislike survives a restart: the player reads it back from the outbox. */
+    /** The mark of an offline dislike survives a restart: the player reads it back from the marks file. */
     private fun showDisliked(button: ImageButton, disliked: Boolean) {
         button.isActivated = disliked
         val attr = if (disliked) com.google.android.material.R.attr.colorPrimary
@@ -152,9 +171,30 @@ object HubDislikes {
         button.imageTintList = ColorStateList.valueOf(MaterialColors.getColor(button, attr))
     }
 
-    // --- the marks still waiting in the outbox -------------------------------------------------
+    // --- the marks themselves -----------------------------------------------------------------
 
-    // The outbox [HubPlays] persists; a fresh PlayEventStore is read, so this sees the mark written by record().
+    private const val SYNC_PREFS = "homemusic_dislikes"
+    private const val PREF_ACCOUNT = "bound_account"
+
+    // App.getInstance() may be a bare App without a base context; getContext() is the application
+    private val marksStore by lazy {
+        DislikeMarkStore(File(App.getContext().filesDir, "homemusic_dislike_marks.json"))
+    }
+
+    private fun syncPrefs() = App.getContext().getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
+
+    /** The server/account the local marks belong to; a change clears the old account's marks. */
+    private fun boundAccount(): String? {
+        val server = Preferences.getServer()?.takeIf { it.isNotBlank() } ?: return null
+        val user = Preferences.getUser()?.takeIf { it.isNotBlank() } ?: return null
+        return "$server\n$user\n${HubConfig.remoteUrl().trim()}"
+    }
+
+    // bumped by clearMarks(): an in-flight fetch of the previous account must not write its marks back
+    @Volatile
+    private var marksGeneration = 0
+
+    // The outbox [HubPlays] keeps its events only until the Hub has them: it delivers a mark, it does not hold it.
     private val outboxFile: File get() = File(App.getContext().filesDir, "homemusic_play_events.json")
 
     private val dislikedIds = ConcurrentHashMap.newKeySet<String>()
@@ -172,17 +212,115 @@ object HubDislikes {
         if (marksLoaded) return
         marksLoaded = true
         try {
-            // events are oldest first: the newest mark of a track wins
-            dislikedIds.addAll(dislikedIdsOf(PlayEventStore(outboxFile).head(Int.MAX_VALUE)))
-            Log.d(TAG, "marks loaded: ${dislikedIds.size} disliked")
+            dislikedIds.addAll(marksStore.all())
+        } catch (e: Exception) {
+            Log.w(TAG, "read dislike marks: ${e.message}")
+        }
+        try {
+            // an unsent dislike of an older build: it becomes a mark before the outbox delivers and drops the event
+            val pending = dislikedMarksOf(PlayEventStore(outboxFile).head(Int.MAX_VALUE))
+            for ((id, at) in pending) {
+                dislikedIds.add(id)
+                marksStore.set(id, true, at)
+            }
         } catch (e: Exception) {
             Log.w(TAG, "read pending dislikes: ${e.message}")
         }
+        Log.d(TAG, "marks loaded: ${dislikedIds.size} disliked")
     }
 
+    @Synchronized
     private fun remember(id: String, disliked: Boolean) {
         ensureMarks()
         if (disliked) dislikedIds.add(id) else dislikedIds.remove(id)
+        // before the tap returns: a flush of the outbox or a restart right after it cannot lose the mark
+        try {
+            marksStore.set(id, disliked, System.currentTimeMillis())
+        } catch (e: Exception) {
+            Log.w(TAG, "write dislike mark: ${e.message}")
+        }
+        notifyChanged()
+    }
+
+    // --- syncing with the Hub on login / account change ---------------------------------------
+
+    /** Sign-in / binding changed: clear another account's marks and fetch this one's in the background. */
+    @JvmStatic
+    fun onAuthenticated() {
+        if (!HubConfig.isEnabled()) return
+        val account = boundAccount() ?: return
+        val previous = try { syncPrefs().getString(PREF_ACCOUNT, null) } catch (e: Exception) { null }
+        if (previous != null && previous != account) clearMarks()
+        try { syncPrefs().edit().putString(PREF_ACCOUNT, account).apply() } catch (e: Exception) {
+            Log.w(TAG, "write dislike account: ${e.message}")
+        }
+        syncAccount(account)
+    }
+
+    /** A settings change of the Hub address or the bound account is noticed on the next start. */
+    @JvmStatic
+    fun onStart() {
+        if (!HubConfig.isEnabled()) return
+        val account = boundAccount() ?: return
+        val previous = try { syncPrefs().getString(PREF_ACCOUNT, null) } catch (e: Exception) { null }
+        if (previous == null || previous == account) return
+        clearMarks()
+        try { syncPrefs().edit().putString(PREF_ACCOUNT, account).apply() } catch (e: Exception) {
+            Log.w(TAG, "write dislike account: ${e.message}")
+        }
+        syncAccount(account)
+    }
+
+    private fun syncAccount(account: String) {
+        val generation = marksGeneration
+        HomeMusic.io.execute {
+            if (generation != marksGeneration || boundAccount() != account) return@execute
+            if (HomeServerStatus.isForcedOffline()) return@execute
+            val server = try {
+                HubClient.getDislikes()
+            } catch (e: Exception) {
+                Log.w(TAG, "sync dislikes: ${e.message}")
+                return@execute
+            }
+            val changed = mergeServerMarks(dislikeMarksOf(server), generation, account)
+            if (changed) notifyChanged()
+        }
+    }
+
+    @Synchronized
+    private fun mergeServerMarks(incoming: List<DislikeMark>, generation: Int, account: String): Boolean {
+        if (generation != marksGeneration || boundAccount() != account) return false
+        ensureMarks()
+        val changed = try {
+            marksStore.merge(incoming)
+        } catch (e: Exception) {
+            Log.w(TAG, "merge dislike marks: ${e.message}")
+            false
+        }
+        if (changed) {
+            dislikedIds.clear()
+            dislikedIds.addAll(marksStore.all())
+        }
+        return changed
+    }
+
+    /** Logout or another server/account: the marks of the old one do not belong to the next. */
+    @JvmStatic
+    @Synchronized
+    fun clearMarks() {
+        marksGeneration++
+        dislikedIds.clear()
+        marksLoaded = true
+        try {
+            marksStore.clear()
+        } catch (e: Exception) {
+            Log.w(TAG, "clear dislike marks: ${e.message}")
+        }
+        try {
+            syncPrefs().edit().remove(PREF_ACCOUNT).apply()
+        } catch (e: Exception) {
+            Log.w(TAG, "clear dislike account: ${e.message}")
+        }
         notifyChanged()
     }
 

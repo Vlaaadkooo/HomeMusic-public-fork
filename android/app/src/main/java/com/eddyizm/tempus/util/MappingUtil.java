@@ -33,6 +33,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import java.nio.charset.StandardCharsets;
 
 @OptIn(markerClass = UnstableApi.class)
@@ -88,13 +89,26 @@ public class MappingUtil {
     public static MediaItem mapMediaItem(Child media) {
         try {
             Download downloaded = getCachedDownloads().get(media.getId());
+            Uri uri = getUri(media, downloaded);
+            if (uri == null) {
+                // A download row without its file is not a copy on the phone: map the server's
+                // song and stream it instead of carrying the broken row's metadata.
+                downloaded = null;
+                uri = getUri(media, null);
+            }
             Child effective = downloaded != null ? downloaded : media;
 
-            Uri uri = getUri(media, downloaded);
             String coverArtId = effective.getCoverArtId();
             Uri artworkUri = null;
 
-            if (coverArtId != null) {
+            if (downloaded != null) {
+                String localCoverId = downloaded.getOfflineCoverId();
+                if (OfflineCoverArt.hasLocalCover(App.getContext(), localCoverId)) {
+                    coverArtId = localCoverId;
+                    artworkUri = AlbumArtContentProvider.contentUri(localCoverId);
+                }
+            }
+            if (artworkUri == null && coverArtId != null) {
                 artworkUri = AlbumArtContentProvider.contentUri(coverArtId);
             }
 
@@ -201,8 +215,10 @@ public class MappingUtil {
             mediaId = old.requestMetadata.extras.getString("id");
 
         if (mediaId != null) {
-            Download downloaded = getCachedDownloads().get(mediaId);
-            if (downloaded != null) {
+            // The tracker is the truth about what is on the phone; the Room row (from the
+            // TTL-bounded memo) only carries the file's URI, and a row without one is not a copy.
+            boolean tracked = DownloadUtil.getDownloadTracker(App.getContext()).isDownloaded(mediaId);
+            if (isOnPhone(tracked, getCachedDownloads().get(mediaId))) {
                 // If the track is downloaded, re-map it from its Child representation.
                 // This ensures that the MediaItem picks up the downloaded metadata (bitrate, suffix)
                 // and the local URI.
@@ -271,7 +287,17 @@ public class MappingUtil {
 
     public static MediaItem mapDownload(Child media) {
         String coverArtId = media.getCoverArtId();
-        Uri artworkUri = coverArtId != null ? AlbumArtContentProvider.contentUri(coverArtId) : null;
+        Uri artworkUri = null;
+        if (media instanceof Download) {
+            String offlineCoverId = ((Download) media).getOfflineCoverId();
+            if (OfflineCoverArt.hasLocalCover(App.getContext(), offlineCoverId)) {
+                coverArtId = offlineCoverId;
+                artworkUri = AlbumArtContentProvider.contentUri(offlineCoverId);
+            }
+        }
+        if (artworkUri == null && coverArtId != null) {
+            artworkUri = AlbumArtContentProvider.contentUri(coverArtId);
+        }
 
         Bundle bundle = new Bundle();
         // The same keys as mapMediaItem: the download request shows the track's artwork too.
@@ -511,23 +537,40 @@ public class MappingUtil {
     // One second memo of the download table so a mapping burst does one query instead of
     // a Thread spawn and join per song. A download finishing inside the window streams for it.
     private static final long DOWNLOAD_CACHE_TTL_MS = 1000;
-    private static volatile Map<String, Download> cachedDownloads;
-    private static volatile long cachedDownloadsAt = -1;
+
+    /**
+     * A table of download rows memoized for [ttlMs]: a mapping burst reads it once, and a later
+     * call (after the TTL) reads it again, so a download finished after a queue was built is seen
+     * by a re-map.
+     */
+    public static final class DownloadMemo {
+        private final long ttlMs;
+        private Map<String, Download> cache;
+        private long cachedAt = -1;
+
+        public DownloadMemo(long ttlMs) {
+            this.ttlMs = ttlMs;
+        }
+
+        public synchronized Map<String, Download> get(long now, Supplier<List<Download>> load) {
+            if (cache != null && cachedAt >= 0 && now - cachedAt < ttlMs)
+                return cache;
+
+            Map<String, Download> map = new HashMap<>();
+            for (Download download : load.get()) {
+                if (download.getId() != null)
+                    map.put(download.getId(), download);
+            }
+            cache = map;
+            cachedAt = now;
+            return map;
+        }
+    }
+
+    private static final DownloadMemo DOWNLOAD_MEMO = new DownloadMemo(DOWNLOAD_CACHE_TTL_MS);
 
     public static Map<String, Download> getCachedDownloads() {
-        Map<String, Download> cache = cachedDownloads;
-        long now = SystemClock.elapsedRealtime();
-        if (cache != null && cachedDownloadsAt >= 0 && now - cachedDownloadsAt < DOWNLOAD_CACHE_TTL_MS)
-            return cache;
-
-        Map<String, Download> map = new HashMap<>();
-        for (Download download : new DownloadRepository().getAllDownloads()) {
-            if (download.getId() != null)
-                map.put(download.getId(), download);
-        }
-        cachedDownloads = map;
-        cachedDownloadsAt = now;
-        return map;
+        return DOWNLOAD_MEMO.get(SystemClock.elapsedRealtime(), () -> new DownloadRepository().getAllDownloads());
     }
 
     public static String localDownloadUri(Download download) {
@@ -535,23 +578,53 @@ public class MappingUtil {
         return uri != null && !uri.isEmpty() ? uri : null;
     }
 
-    private static Uri getUri(Child media, Download downloaded) {
+    /**
+     * Whether a track is a copy on the phone: the download tracker has it and its row carries the
+     * file's URI. A row without one (a failed or half-written download) is not on the phone.
+     */
+    public static boolean isOnPhone(boolean tracked, Download download) {
+        return tracked && localDownloadUri(download) != null;
+    }
+
+    /** Whether [uri] points at a file on the phone (a download) rather than a stream. */
+    public static boolean isLocalUri(String uri) {
+        return uri != null && (uri.startsWith("content:") || uri.startsWith("file:"));
+    }
+
+    /**
+     * The URI string a song plays from: a download row with a file URI wins; a row whose file URI
+     * is blank is not a copy on the phone and resolves to null (no stream fallback for a
+     * "downloaded" track, so callers treat it as not downloaded); with no row, [stream] answers.
+     */
+    public static String resolveUriString(Download downloaded, Supplier<String> stream) {
         String localUri = localDownloadUri(downloaded);
         if (localUri != null) {
-            return Uri.parse(localUri);
+            return localUri;
         }
+        if (downloaded != null) {
+            return null;
+        }
+        return stream != null ? stream.get() : null;
+    }
 
+    private static Uri getUri(Child media, Download downloaded) {
+        String resolved = resolveUriString(downloaded, () -> streamUriString(media));
+        return resolved != null ? Uri.parse(resolved) : null;
+    }
+
+    private static String streamUriString(Child media) {
         Uri hub = HubTracks.streamUri(media);
-        if (hub != null) return hub;
+        if (hub != null) return hub.toString();
 
         // Legacy check for external directory, i think this was broken/buggy
         if (Preferences.getDownloadDirectoryUri() != null) {
             Uri local = ExternalAudioReader.getUri(media);
-            if (local != null) return local;
+            if (local != null) return local.toString();
         }
 
         // Fallback to streaming
-        return MusicUtil.getStreamUri(media.getId());
+        Uri stream = MusicUtil.getStreamUri(media.getId());
+        return stream != null ? stream.toString() : null;
     }
 
     private static Uri getUri(PodcastEpisode podcastEpisode) {

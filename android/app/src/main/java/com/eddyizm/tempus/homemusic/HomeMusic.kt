@@ -67,6 +67,7 @@ object HomeMusic {
     @JvmStatic
     fun onStart(activity: MainActivity) {
         if (!HubConfig.isEnabled() || !DownloadRepair.isUserAuthenticated()) return
+        HubDislikes.onStart()
         HubPlays.refreshFavorites()
         CatalogFavorites.start()
         HubEvents.start(activity)
@@ -99,6 +100,8 @@ object HomeMusic {
     @JvmStatic
     fun onAuthenticated(activity: MainActivity) {
         if (!HubConfig.isEnabled()) return
+        // The dislikes are fetched in the background; sign-in never waits for the Hub.
+        HubDislikes.onAuthenticated()
         val route = pendingRoute ?: return
         pendingRoute = null
         HubNavigator.open(activity, route)
@@ -108,6 +111,7 @@ object HomeMusic {
     @JvmStatic
     fun onLogout(context: Context) {
         if (!HubConfig.isEnabled()) return
+        HubDislikes.clearMarks()
         HubEvents.stop()
         HubWebHolder.destroy()
         HubClient.invalidate()

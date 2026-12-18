@@ -2,6 +2,7 @@ package com.eddyizm.tempus.service
 
 import android.content.Context
 import androidx.core.app.NotificationCompat
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -41,6 +42,12 @@ internal fun arrangeNotificationActions(actions: List<String?>): NotificationAct
 
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 class HomeMusicNotificationProvider(context: Context) : DefaultMediaNotificationProvider(context) {
+    override fun getNotificationContentTitle(mediaMetadata: MediaMetadata): CharSequence? {
+        val title = super.getNotificationContentTitle(mediaMetadata)
+        NotificationTiming.notificationCreated(title)
+        return title
+    }
+
     override fun addNotificationActions(
         session: MediaSession,
         mediaButtonPreferences: ImmutableList<CommandButton>,

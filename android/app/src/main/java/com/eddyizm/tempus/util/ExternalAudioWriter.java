@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat;
 import androidx.documentfile.provider.DocumentFile;
 import androidx.media3.common.MediaItem;
 
+import com.eddyizm.tempus.glide.CustomGlideRequest;
 import com.eddyizm.tempus.model.Download;
 import com.eddyizm.tempus.repository.DownloadRepository;
 import com.eddyizm.tempus.service.DownloadProgressState;
@@ -369,7 +370,19 @@ public class ExternalAudioWriter {
             download.setDownloadUri(fileUri.toString());
         }
 
+        String offlineCoverId = OfflineCoverArt.findExisting(
+                com.eddyizm.tempus.App.getContext(), child.getCoverArtId(), child.getId());
+        if (offlineCoverId != null) download.setOfflineCoverId(offlineCoverId);
+
         new DownloadRepository().insert(download);
+        if (offlineCoverId == null) {
+            OfflineCoverArt.fetchAsync(
+                    com.eddyizm.tempus.App.getContext(),
+                    child.getId(),
+                    child.getCoverArtId(),
+                    fileUri);
+        }
+        CustomGlideRequest.prefetchCover(com.eddyizm.tempus.App.getContext(), child.getCoverArtId());
     }   
 
     private static InputStream openInputStream(Context context,

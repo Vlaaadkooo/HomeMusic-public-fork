@@ -612,7 +612,9 @@ public class MediaManager {
     }
 
     public static void setLastPlayedTimestamp(MediaItem mediaItem) {
-        if (mediaItem != null) getQueueRepository().setLastPlayedTimestamp(mediaItem.mediaId);
+        if (mediaItem == null) return;
+        final String mediaId = mediaItem.mediaId;
+        backgroundExecutor.execute(() -> getQueueRepository().setLastPlayedTimestamp(mediaId));
     }
 
     public static void setResumePoint(MediaItem mediaItem, long ms) {

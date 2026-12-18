@@ -1,5 +1,6 @@
 package com.eddyizm.tempus.ui.adapter;
 
+import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,6 +22,7 @@ import com.eddyizm.tempus.model.DownloadStack;
 import com.eddyizm.tempus.subsonic.models.Child;
 import com.eddyizm.tempus.util.Constants;
 import com.eddyizm.tempus.util.MusicUtil;
+import com.eddyizm.tempus.util.OfflineCoverArt;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -143,6 +145,14 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
         return String.valueOf(DownloadGrouping.countOf(counts, key));
     }
 
+    private static String coverArtId(Context context, Child song) {
+        if (song instanceof Download) {
+            String offlineCoverId = ((Download) song).getOfflineCoverId();
+            if (OfflineCoverArt.hasLocalCover(context, offlineCoverId)) return offlineCoverId;
+        }
+        return song.getCoverArtId();
+    }
+
     private void initTrackLayout(ViewHolder holder, int position) {
         Child song = grouped.get(position);
 
@@ -159,7 +169,7 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
         holder.item.downloadedItemPreTextView.setText(song.getAlbum());
 
         CustomGlideRequest.Builder
-                .from(holder.itemView.getContext(), song.getCoverArtId(), CustomGlideRequest.ResourceType.Song)
+                .from(holder.itemView.getContext(), coverArtId(holder.itemView.getContext(), song), CustomGlideRequest.ResourceType.Song)
                 .build()
                 .into(holder.item.itemCoverImageView);
 
@@ -215,7 +225,7 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
         holder.item.downloadedItemPreTextView.setText(albumArtistOrArtist(song));
 
         CustomGlideRequest.Builder
-                .from(holder.itemView.getContext(), song.getCoverArtId(), CustomGlideRequest.ResourceType.Song)
+                .from(holder.itemView.getContext(), coverArtId(holder.itemView.getContext(), song), CustomGlideRequest.ResourceType.Song)
                 .build()
                 .into(holder.item.itemCoverImageView);
 
@@ -239,7 +249,7 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
                 countOf(DownloadGrouping.groupValue(Constants.DOWNLOAD_TYPE_ARTIST, song))));
 
         CustomGlideRequest.Builder
-                .from(holder.itemView.getContext(), song.getCoverArtId(), CustomGlideRequest.ResourceType.Song)
+                .from(holder.itemView.getContext(), coverArtId(holder.itemView.getContext(), song), CustomGlideRequest.ResourceType.Song)
                 .build()
                 .into(holder.item.itemCoverImageView);
 
@@ -294,7 +304,7 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
                     }
                 }).start();
                 // Fallback to track cover art while loading
-                coverArtId = download.getCoverArtId();
+                coverArtId = coverArtId(holder.itemView.getContext(), download);
             }
 
             CustomGlideRequest.Builder

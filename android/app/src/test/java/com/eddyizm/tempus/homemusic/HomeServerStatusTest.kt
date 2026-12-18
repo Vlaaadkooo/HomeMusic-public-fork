@@ -99,4 +99,34 @@ class HomeServerStatusTest {
         assertEquals(0L, ForcedOffline.minutesLeft(5_000L, 5_000L))
         assertEquals(0L, ForcedOffline.minutesLeft(1_000L, 9_000L))
     }
+
+    @Test fun turningOfflineFiresOnceAndOnlyOnTheChange() {
+        val transition = OfflineTransition()
+        transition.seed(false)
+
+        assertTrue(transition.update(true))
+        assertFalse("still offline is not a new change", transition.update(true))
+        assertFalse(transition.update(false))
+        assertTrue("going offline again fires again", transition.update(true))
+        assertFalse(transition.update(false))
+    }
+
+    @Test fun theFirstLookAtAnOfflineAppIsNotAChange() {
+        val transition = OfflineTransition()
+
+        assertFalse(transition.update(true))
+        assertFalse(transition.update(false))
+        assertTrue(transition.update(true))
+    }
+
+    @Test fun aLaterSeedDoesNotSwallowAPendingOfflineChange() {
+        val transition = OfflineTransition()
+        transition.seed(false)
+        assertTrue(transition.update(true))
+        transition.seed(true)
+
+        assertFalse("still offline is not a new change", transition.update(true))
+        assertFalse(transition.update(false))
+        assertTrue(transition.update(true))
+    }
 }

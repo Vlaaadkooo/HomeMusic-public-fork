@@ -113,6 +113,18 @@ class HubMix {
     var tracks: List<WaveTrack>? = null
 }
 
+/** `DislikeOut`: a track (`ref` and/or `nd_song_id`) or an artist (`artist_ref`) marked «Не нравится». */
+class DislikeOut {
+    var id: Long = 0
+    var ref: String? = null
+    @SerializedName("nd_song_id") var ndSongId: String? = null
+    @SerializedName("artist_ref") var artistRef: String? = null
+    var artist: String? = null
+    var title: String? = null
+    var source: String? = null
+    @SerializedName("created_at") var createdAt: String? = null
+}
+
 /** `TrackSourceOut` (library file) or `ListenOut` (catalog track): where the file comes from. */
 class HubTrackSource {
     var source: String? = null
@@ -651,6 +663,13 @@ object HubClient {
     @Throws(IOException::class)
     fun mixToday(): HubMixToday =
         call({ Request.Builder().url("$it/api/mixes/today").build() }) { parse(it, HubMixToday::class.java) }
+
+    /** `GET /api/dislikes`: every «Не нравится» mark of the account, newest first. */
+    @JvmStatic
+    @WorkerThread
+    @Throws(IOException::class)
+    fun getDislikes(): List<DislikeOut> =
+        call({ Request.Builder().url("$it/api/dislikes").build() }) { parseList(it, DislikeOut::class.java) }
 
     /** «Не нравится» a track: [mediaId] is a Navidrome song or `hub:<ref>`. */
     @JvmStatic

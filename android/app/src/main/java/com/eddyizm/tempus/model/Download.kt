@@ -20,6 +20,8 @@ class Download(
     var downloadState: Int = 0,
     @ColumnInfo(name = "download_uri", defaultValue = "")
     var downloadUri: String? = null,
+    @ColumnInfo(name = "offline_cover_id", defaultValue = "")
+    var offlineCoverId: String? = null,
 ) : Child(id) {
     constructor(child: Child) : this(child.id) {
         parentId = child.parentId

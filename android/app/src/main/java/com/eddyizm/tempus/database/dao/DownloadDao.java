@@ -65,6 +65,21 @@ public interface DownloadDao {
     @Query("UPDATE download SET download_state = 1 WHERE id = :id")
     void update(String id);
 
+    @Query("UPDATE download SET offline_cover_id = :coverId WHERE id = :id")
+    int setOfflineCoverId(String id, String coverId);
+
+    @Query("SELECT offline_cover_id FROM download WHERE id = :id")
+    String getOfflineCoverId(String id);
+
+    @Query("SELECT DISTINCT offline_cover_id FROM download WHERE download_uri = :uri AND offline_cover_id IS NOT NULL AND offline_cover_id != ''")
+    List<String> getOfflineCoverIdsByDownloadUri(String uri);
+
+    @Query("SELECT DISTINCT offline_cover_id FROM download WHERE id IN (:ids) AND offline_cover_id IS NOT NULL AND offline_cover_id != ''")
+    List<String> getOfflineCoverIdsByIds(List<String> ids);
+
+    @Query("SELECT COUNT(*) FROM download WHERE offline_cover_id = :coverId")
+    int countByOfflineCoverId(String coverId);
+
     @Query("DELETE FROM download WHERE id = :id")
     void delete(String id);
 

@@ -18,9 +18,11 @@ import androidx.media3.exoplayer.offline.DownloadManager;
 import androidx.media3.exoplayer.offline.DownloadRequest;
 import androidx.media3.exoplayer.offline.DownloadService;
 
+import com.eddyizm.tempus.App;
 import com.eddyizm.tempus.repository.DownloadRepository;
 import com.eddyizm.tempus.util.DownloadUtil;
 import com.eddyizm.tempus.util.MusicUtil;
+import com.eddyizm.tempus.util.OfflineCoverArt;
 
 import java.io.IOException;
 import java.util.Arrays;
@@ -112,7 +114,13 @@ public class DownloaderManager {
             Log.w(TAG, "Download service not started for " + mediaItem.mediaId, e);
             return false;
         }
+        String offlineCoverId = OfflineCoverArt.findExisting(context, download.getCoverArtId(), download.getId());
+        if (offlineCoverId != null) download.setOfflineCoverId(offlineCoverId);
         insertDatabase(download);
+        if (offlineCoverId == null) {
+            OfflineCoverArt.fetchAsync(context, download.getId(), download.getCoverArtId(),
+                    mediaItem.requestMetadata != null ? mediaItem.requestMetadata.mediaUri : null);
+        }
         return true;
     }
 
@@ -149,6 +157,7 @@ public class DownloaderManager {
         DownloadService.sendRemoveAllDownloads(context, DownloaderService.class, false);
         deleteAllDatabase();
         DownloadUtil.eraseDownloadFolder(context);
+        OfflineCoverArt.eraseAll(context);
     }
 
     private void loadDownloads() {
@@ -171,6 +180,8 @@ public class DownloaderManager {
         updateDatabase(download.request.id);
         downloads.put(download.request.id, download);
         requested.remove(download.request.id);
+        // A finished manual album or automatic MixOffline track: warm its cover offline.
+        OfflineCoverArt.prefetchForDownload(App.getContext(), download.request.id);
     }
 
     public static void removeRequestDownload(Download download) {

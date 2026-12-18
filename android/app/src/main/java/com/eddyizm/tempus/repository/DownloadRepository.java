@@ -2,11 +2,13 @@ package com.eddyizm.tempus.repository;
 
 import androidx.lifecycle.LiveData;
 
+import com.eddyizm.tempus.App;
 import com.eddyizm.tempus.database.AppDatabase;
 import com.eddyizm.tempus.database.dao.DownloadDao;
 import com.eddyizm.tempus.database.dao.FavoriteDao;
 import com.eddyizm.tempus.model.Download;
 import com.eddyizm.tempus.model.Favorite;
+import com.eddyizm.tempus.util.OfflineCoverArt;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -166,53 +168,62 @@ public class DownloadRepository {
         @Override
         public void run() {
             downloadDao.deleteAll();
+            OfflineCoverArt.eraseAll(App.getContext());
         }
     }
 
     public void delete(String id) {
-        DeleteThreadSafe delete = new DeleteThreadSafe(downloadDao, id);
-        Thread thread = new Thread(delete);
+        Thread thread = new Thread(() -> {
+            String coverId = downloadDao.getOfflineCoverId(id);
+            downloadDao.delete(id);
+            cleanupCoverIfUnused(coverId);
+        });
         thread.start();
     }
 
     public void deleteByDownloadUri(String uri) {
-        Thread thread = new Thread(() -> downloadDao.deleteByDownloadUri(uri));
+        Thread thread = new Thread(() -> {
+            List<String> coverIds = downloadDao.getOfflineCoverIdsByDownloadUri(uri);
+            downloadDao.deleteByDownloadUri(uri);
+            for (String coverId : coverIds) cleanupCoverIfUnused(coverId);
+        });
         thread.start();
     }
 
     public void delete(List<String> ids) {
-        DeleteMultipleThreadSafe delete = new DeleteMultipleThreadSafe(downloadDao, ids);
-        Thread thread = new Thread(delete);
+        Thread thread = new Thread(() -> {
+            List<String> coverIds = downloadDao.getOfflineCoverIdsByIds(ids);
+            downloadDao.deleteByIds(ids);
+            for (String coverId : coverIds) cleanupCoverIfUnused(coverId);
+        });
         thread.start();
     }
 
-    private static class DeleteThreadSafe implements Runnable {
-        private final DownloadDao downloadDao;
-        private final String id;
-
-        public DeleteThreadSafe(DownloadDao downloadDao, String id) {
-            this.downloadDao = downloadDao;
-            this.id = id;
+    /**
+     * Stores the local cover on a row. Runs on the caller's background thread and retries briefly
+     * because the row's insert is dispatched on its own thread.
+     */
+    public boolean updateOfflineCoverId(String id, String coverId) {
+        for (int attempt = 0; attempt < 20; attempt++) {
+            if (downloadDao.setOfflineCoverId(id, coverId) > 0) return true;
+            try {
+                Thread.sleep(25);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
         }
-
-        @Override
-        public void run() {
-            downloadDao.delete(id);
-        }
+        return false;
     }
 
-    private static class DeleteMultipleThreadSafe implements Runnable {
-        private final DownloadDao downloadDao;
-        private final List<String> ids;
+    public void deleteOfflineCoverIfUnused(String coverId) {
+        cleanupCoverIfUnused(coverId);
+    }
 
-        public DeleteMultipleThreadSafe(DownloadDao downloadDao, List<String> ids) {
-            this.downloadDao = downloadDao;
-            this.ids = ids;
-        }
-
-        @Override
-        public void run() {
-            downloadDao.deleteByIds(ids);
+    private void cleanupCoverIfUnused(String coverId) {
+        if (coverId == null || coverId.isEmpty()) return;
+        if (downloadDao.countByOfflineCoverId(coverId) == 0) {
+            OfflineCoverArt.deleteLocalCover(App.getContext(), coverId);
         }
     }
 }

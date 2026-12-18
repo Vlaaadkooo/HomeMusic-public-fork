@@ -1,10 +1,12 @@
 package com.eddyizm.tempus.homemusic
 
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import com.google.gson.annotations.SerializedName
 import com.google.gson.reflect.TypeToken
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -283,25 +285,185 @@ class PlayEventStore(private val file: File) {
         return loaded
     }
 
-    private fun save(list: List<PlayEvent>) {
-        file.parentFile?.let { check(it.exists() || it.mkdirs()) }
-        val tmp = File(file.path + ".tmp")
-        tmp.outputStream().use { out ->
-            out.write(gson.toJson(list).toByteArray(Charsets.UTF_8))
-            out.fd.sync()
+    private fun save(list: List<PlayEvent>) =
+        writeAtomically(file, gson.toJson(list), "Could not replace listening outbox")
+
+}
+
+/**
+ * One «Не нравится» mark: its target id(s) and when the mark was created. A Hub row can name a track by both its
+ * catalog `ref` (`hub:<ref>`) and its Navidrome song id; the ids stay together so either player representation
+ * matches and an undo removes all of them.
+ */
+data class DislikeMark(val targets: Set<String>, val createdAt: Long = 0L) {
+    constructor(id: String, createdAt: Long = 0L) : this(setOf(id), createdAt)
+
+    /** The first target id, for callers that keep a single id per mark. */
+    val id: String get() = targets.firstOrNull().orEmpty()
+}
+
+/** Merges marks by target id; a target present on both sides keeps the newest [DislikeMark.createdAt]. */
+internal fun mergeDislikeMarks(local: Collection<DislikeMark>, incoming: Collection<DislikeMark>): List<DislikeMark> {
+    val result = mutableListOf<DislikeMark>()
+    for (mark in local) addDislikeMark(result, mark)
+    for (mark in incoming) addDislikeMark(result, mark)
+    return result
+}
+
+private fun addDislikeMark(marks: MutableList<DislikeMark>, mark: DislikeMark) {
+    if (mark.targets.isEmpty()) return
+    val overlapping = marks.filter { old -> old.targets.any(mark.targets::contains) }
+    val targets = LinkedHashSet<String>()
+    overlapping.forEach { targets.addAll(it.targets) }
+    targets.addAll(mark.targets)
+    val createdAt = maxOf(mark.createdAt, overlapping.maxOfOrNull { it.createdAt } ?: Long.MIN_VALUE)
+    marks.removeAll(overlapping.toSet())
+    marks.add(DislikeMark(targets, createdAt))
+}
+
+/** ISO 8601 (with or without a zone/fraction) to UTC milliseconds; the Hub stores its times as naive UTC. */
+internal fun parseHubTime(value: String?): Long {
+    if (value.isNullOrBlank()) return 0L
+    val text = value.trim()
+    text.toLongOrNull()?.let { return it }
+    val match = Regex(
+        """^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})?$"""
+    ).matchEntire(text) ?: return 0L
+    val fraction = match.groupValues[7].let { if (it.isEmpty()) 0 else it.padEnd(3, '0').take(3).toInt() }
+    val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        isLenient = false
+        clear()
+        set(
+            match.groupValues[1].toInt(), match.groupValues[2].toInt() - 1, match.groupValues[3].toInt(),
+            match.groupValues[4].toInt(), match.groupValues[5].toInt(), match.groupValues[6].toInt(),
+        )
+        set(Calendar.MILLISECOND, fraction)
+    }
+    val millis = try { cal.timeInMillis } catch (_: Exception) { return 0L }
+    val zone = match.groupValues[8]
+    if (zone.isEmpty() || zone == "Z") return millis
+    val sign = if (zone[0] == '-') -1 else 1
+    val digits = zone.substring(1).replace(":", "")
+    val offset = (digits.substring(0, 2).toInt() * 60 + digits.substring(2, 4).toInt()) * 60_000L
+    return millis - sign * offset
+}
+
+/**
+ * The 👎 marks themselves, in a file of their own: a mark outlives the delivery of its event to the Hub and a
+ * restart of the app. The outbox ([PlayEventStore]) only carries the change to the Hub, so a flush never clears a
+ * mark; both files hold the same ids while the event waits.
+ */
+class DislikeMarkStore(private val file: File) {
+    private val gson = Gson()
+    private var marks: MutableList<DislikeMark>? = null
+
+    @Synchronized
+    fun all(): Set<String> = load().flatMapTo(HashSet()) { it.targets }
+
+    @Synchronized
+    fun entries(): List<DislikeMark> = load().toList()
+
+    @Synchronized
+    fun createdAt(id: String): Long? = load().firstOrNull { id in it.targets }?.createdAt
+
+    /** Marks or unmarks [id]; the file is written before this returns, so a restart keeps the mark. */
+    @Synchronized
+    fun set(id: String, disliked: Boolean, createdAt: Long = System.currentTimeMillis()) {
+        val current = load()
+        val existing = current.filter { id in it.targets }
+        val updated = current.filterNot { id in it.targets }.toMutableList()
+        if (disliked) {
+            val targets = LinkedHashSet<String>().apply {
+                existing.forEach { addAll(it.targets) }
+                add(id)
+            }
+            val at = maxOf(createdAt, existing.maxOfOrNull { it.createdAt } ?: Long.MIN_VALUE)
+            updated.add(DislikeMark(targets, at))
         }
-        if (tmp.renameTo(file)) return
-        val backup = File(file.path + ".bak")
-        if (backup.exists()) check(backup.delete())
-        val hadFile = file.exists()
-        if (hadFile) check(file.renameTo(backup))
-        if (!tmp.renameTo(file)) {
-            if (hadFile) check(backup.renameTo(file))
-            throw java.io.IOException("Could not replace listening outbox")
+        if (updated.toSet() != current.toSet()) {
+            marks = updated
+            save(updated)
         }
-        if (hadFile) check(backup.delete())
     }
 
+    /** Merges [incoming] by target id (newest created_at wins); returns whether the stored marks changed. */
+    @Synchronized
+    fun merge(incoming: Collection<DislikeMark>): Boolean {
+        val current = load()
+        val merged = mergeDislikeMarks(current, incoming)
+        if (merged.toSet() == current.toSet()) return false
+        marks = merged.toMutableList()
+        save(merged)
+        return true
+    }
+
+    @Synchronized
+    fun clear() {
+        val current = load()
+        marks = mutableListOf()
+        if (current.isNotEmpty()) save(emptyList())
+    }
+
+    private fun load(): MutableList<DislikeMark> {
+        marks?.let { return it }
+        val backup = File(file.path + ".bak")
+        if (!file.exists() && backup.exists()) check(backup.renameTo(file))
+        val loaded = if (!file.exists()) mutableListOf() else parseMarks(file.readText())
+        marks = loaded
+        return loaded
+    }
+
+    private fun parseMarks(text: String): MutableList<DislikeMark> {
+        val array = JsonParser.parseString(text).asJsonArray
+        val loaded = mutableListOf<DislikeMark>()
+        for (element in array) {
+            if (element.isJsonPrimitive) {
+                val id = element.asString
+                if (id.isNotEmpty()) loaded.add(DislikeMark(id))
+                continue
+            }
+            val obj = element.asJsonObject
+            val targets = LinkedHashSet<String>()
+            obj.getAsJsonArray("targets")?.forEach { item ->
+                item.asString.takeIf { it.isNotEmpty() }?.let(targets::add)
+            }
+            (obj.get("id") ?: obj.get("target"))?.takeIf { it.isJsonPrimitive }?.asString
+                ?.takeIf { it.isNotEmpty() }?.let(targets::add)
+            if (targets.isEmpty()) continue
+            val at = obj.get("created_at")?.let { value ->
+                if (value.isJsonPrimitive && value.asJsonPrimitive.isNumber) value.asLong
+                else parseHubTime(if (value.isJsonPrimitive) value.asString else null)
+            } ?: 0L
+            loaded.add(DislikeMark(targets, at))
+        }
+        return loaded
+    }
+
+    private fun save(marks: List<DislikeMark>) =
+        writeAtomically(file, gson.toJson(marks.map { StoredMark(it.targets.toList(), it.createdAt) }),
+            "Could not replace dislike marks")
+
+    private data class StoredMark(val targets: List<String>, @SerializedName("created_at") val createdAt: Long)
+}
+
+/** Writes [text] to [file] through fsync and rename, so a crash leaves either the old or the new content. */
+private fun writeAtomically(file: File, text: String, failure: String) {
+    file.parentFile?.let { check(it.exists() || it.mkdirs()) }
+    val tmp = File(file.path + ".tmp")
+    tmp.outputStream().use { out ->
+        out.write(text.toByteArray(Charsets.UTF_8))
+        out.fd.sync()
+    }
+    if (tmp.renameTo(file)) return
+    val backup = File(file.path + ".bak")
+    if (backup.exists()) check(backup.delete())
+    val hadFile = file.exists()
+    if (hadFile) check(file.renameTo(backup))
+    if (!tmp.renameTo(file)) {
+        if (hadFile) check(backup.renameTo(file))
+        throw java.io.IOException(failure)
+    }
+    if (hadFile) check(backup.delete())
 }
 
 /** Keeps events in memory until both the outbox and the open-attempt snapshot have been written. */

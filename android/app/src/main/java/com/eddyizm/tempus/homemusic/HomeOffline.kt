@@ -10,6 +10,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
 import com.eddyizm.tempus.App
 import com.eddyizm.tempus.R
+import com.eddyizm.tempus.model.Download as StoredDownload
 import com.eddyizm.tempus.repository.DownloadRepository
 import com.eddyizm.tempus.subsonic.models.AlbumID3
 import com.eddyizm.tempus.subsonic.models.Artist
@@ -23,6 +24,7 @@ import com.eddyizm.tempus.subsonic.models.MusicFolder
 import com.eddyizm.tempus.subsonic.utils.CacheUtil
 import com.eddyizm.tempus.util.DownloadUtil
 import com.eddyizm.tempus.util.ExternalAudioReader
+import com.eddyizm.tempus.util.OfflineCoverArt
 import com.eddyizm.tempus.util.Preferences
 import com.google.gson.reflect.TypeToken
 import java.util.Locale
@@ -205,6 +207,60 @@ object HomeOffline {
 
     private fun byTrack(songs: List<Child>) = songs.sortedWith(compareBy<Child>({ it.discNumber ?: 0 }, { it.track ?: 0 }, { it.title ?: "" }))
 
+    /** A downloaded track's saved cover when its file is on the phone, else the server cover id. */
+    private fun localCoverOf(song: Child): String? {
+        if (song !is StoredDownload) return null
+        val localId = song.offlineCoverId
+        if (localId.isNullOrBlank()) return null
+        return localId.takeIf { OfflineCoverArt.hasLocalCover(App.getContext(), it) }
+    }
+
+    private fun localCoverOf(songs: List<Child>): String? =
+        songs.firstNotNullOfOrNull { localCoverOf(it) }
+
+    private fun coverArtOf(songs: List<Child>): String? =
+        localCoverOf(songs) ?: songs.firstOrNull()?.coverArtId
+
+    private fun AlbumID3.withCoverArt(local: String): AlbumID3 = AlbumID3(
+        id = id,
+        name = name,
+        artist = artist,
+        artistId = artistId,
+        coverArtId = local,
+        songCount = songCount,
+        duration = duration,
+        playCount = playCount,
+        created = created,
+        starred = starred,
+        year = year,
+        genre = genre,
+        played = played,
+        userRating = userRating,
+        recordLabels = recordLabels,
+        musicBrainzId = musicBrainzId,
+        genres = genres,
+        artists = artists,
+        displayArtist = displayArtist,
+        releaseTypes = releaseTypes,
+        moods = moods,
+        sortName = sortName,
+        originalReleaseDate = originalReleaseDate,
+        releaseDate = releaseDate,
+        isCompilation = isCompilation,
+        discTitles = discTitles,
+    )
+
+    private fun ArtistID3.withCoverArt(local: String): ArtistID3 = when (this) {
+        is ArtistWithAlbumsID3 -> ArtistWithAlbumsID3(albums = albums, appearsOn = appearsOn).apply {
+            id = this@withCoverArt.id
+            name = this@withCoverArt.name
+            coverArtId = local
+            albumCount = this@withCoverArt.albumCount
+            starred = this@withCoverArt.starred
+        }
+        else -> ArtistID3(id, name, local, albumCount, starred)
+    }
+
     /** Downloaded songs grouped by album; each album has one artist: the artist of its first track. */
     private class Album(val id: String, val songs: List<Child>) {
         val first = songs.first()
@@ -253,7 +309,7 @@ object HomeOffline {
                     artist = a.artistName
                     artistId = id
                     albumId = a.id
-                    coverArtId = a.first.coverArtId
+                    coverArtId = coverArtOf(a.songs)
                     year = a.first.year
                 }
             }
@@ -281,7 +337,7 @@ object HomeOffline {
         name = first.album,
         artist = artistName,
         artistId = artistId,
-        coverArtId = first.coverArtId,
+        coverArtId = coverArtOf(songs),
         songCount = songs.size,
         duration = songs.sumOf { it.duration ?: 0 },
         created = first.created,
@@ -292,7 +348,11 @@ object HomeOffline {
     /** The albums on the phone, as the cache knows them when it does (full song count, release type). */
     internal fun albumsOnPhone(cached: List<AlbumID3>?, downloads: List<Child>): List<AlbumID3> {
         val known = cached.orEmpty().associateBy { it.id }
-        return albums(downloads).map { known[it.id] ?: it.toAlbumID3() }
+        return albums(downloads).map { album ->
+            val cachedAlbum = known[album.id]
+            if (cachedAlbum == null) album.toAlbumID3()
+            else localCoverOf(album.songs)?.let { cachedAlbum.withCoverArt(it) } ?: cachedAlbum
+        }
     }
 
     private val byName = compareBy<AlbumID3> { it.name?.lowercase(Locale.ROOT) ?: "" }
@@ -333,7 +393,13 @@ object HomeOffline {
             .filter { it.artistId != null }
             .groupBy { it.artistId!! }
             .map { (id, albums) ->
-                known[id] ?: ArtistID3(id = id, name = albums.first().artistName, coverArtId = albums.first().first.coverArtId, albumCount = albums.size)
+                val cached = known[id]
+                val local = albums.firstNotNullOfOrNull { localCoverOf(it.songs) }
+                when {
+                    cached != null -> local?.let { cached.withCoverArt(it) } ?: cached
+                    else -> ArtistID3(id = id, name = albums.first().artistName,
+                        coverArtId = local ?: albums.first().first.coverArtId, albumCount = albums.size)
+                }
             }
             .sortedBy { it.name?.lowercase(Locale.ROOT) ?: "" }
     }
@@ -345,10 +411,11 @@ object HomeOffline {
         if (cached == null && ofArtist.isEmpty()) return null
         val known = (cached as? ArtistWithAlbumsID3)?.let { it.albums.orEmpty() + it.appearsOn.orEmpty() }.orEmpty().associateBy { it.id }
         val own = ofArtist.firstOrNull { it.artistId == id } ?: ofArtist.firstOrNull()
+        val local = ofArtist.firstNotNullOfOrNull { localCoverOf(it.songs) }
         return ArtistWithAlbumsID3(albums = ofArtist.map { known[it.id] ?: it.toAlbumID3() }, appearsOn = emptyList()).apply {
             this.id = id
             name = cached?.name ?: own?.artistName
-            coverArtId = cached?.coverArtId ?: own?.first?.coverArtId
+            coverArtId = local ?: cached?.coverArtId ?: own?.first?.coverArtId
             albumCount = ofArtist.size
             starred = cached?.starred
         }

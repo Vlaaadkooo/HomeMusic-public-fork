@@ -10,6 +10,7 @@ import com.eddyizm.tempus.service.MediaManager
 import com.eddyizm.tempus.subsonic.models.Child
 import com.eddyizm.tempus.ui.activity.MainActivity
 import com.eddyizm.tempus.util.DownloadUtil
+import com.eddyizm.tempus.util.MappingUtil
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
@@ -82,7 +83,10 @@ object HubPlayer {
     /** The song on the phone with [id] (its file plays from there), null when it is not downloaded. */
     private fun onPhone(id: String): Child? {
         val tracker = DownloadUtil.getDownloadTracker(App.getContext())
-        return if (tracker.isDownloaded(id)) DownloadRepository().getDownload(id) else null
+        if (!tracker.isDownloaded(id)) return null
+        // A row without a file URI is not a copy on the phone: offline it would only stall.
+        val download = DownloadRepository().getDownload(id)
+        return download?.takeIf { MappingUtil.localDownloadUri(it) != null }
     }
 
     /**

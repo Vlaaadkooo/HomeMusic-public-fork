@@ -17,6 +17,7 @@ import com.eddyizm.tempus.util.Preferences
 import java.lang.ref.WeakReference
 import java.text.DateFormat
 import java.util.Date
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Whether the music server answers, kept apart from whether the phone has a network. A check is numbered by a
@@ -78,6 +79,23 @@ internal class ServerCheckState {
     }
 }
 
+/** Fires once each time the app turns offline; the first look only records the state. */
+internal class OfflineTransition {
+    private var last: Boolean? = null
+
+    /** Records the state of the first look only: a later seed must not swallow a pending change. */
+    fun seed(offline: Boolean) {
+        if (last == null) last = offline
+    }
+
+    /** True when this update is the moment the app turned offline, not a repeat of an offline look. */
+    fun update(offline: Boolean): Boolean {
+        val was = last
+        last = offline
+        return offline && was == false
+    }
+}
+
 /** The forced offline mode of the unreachable dialog: a duration in hours or minutes, bounded. */
 object ForcedOffline {
     const val MAX_HOURS = 72
@@ -119,6 +137,26 @@ object HomeServerStatus {
     private val expire = Runnable { expireForcedOffline() }
     private val networkSettled = Runnable { settleNetwork() }
     private val stable = Runnable { kickOutboxes() }
+    private val offline = OfflineTransition()
+    private val offlineListeners = CopyOnWriteArrayList<() -> Unit>()
+
+    /** Told on the main thread when the app turns offline, so a queue built online can be re-mapped from the downloads. */
+    @JvmStatic
+    fun addOfflineListener(listener: () -> Unit) {
+        offline.seed(HomeOffline.offlineNow())
+        offlineListeners.add(listener)
+    }
+
+    @JvmStatic
+    fun removeOfflineListener(listener: () -> Unit) {
+        offlineListeners.remove(listener)
+    }
+
+    /** Called wherever the state or the network can change: here from [syncBanner], and from the player's network callback. */
+    @JvmStatic
+    fun syncOffline() {
+        if (offline.update(HomeOffline.offlineNow())) offlineListeners.forEach { it() }
+    }
 
     /** Forced offline: no pings and no background Hub work until the chosen time. */
     @JvmStatic
@@ -180,6 +218,8 @@ object HomeServerStatus {
     /** The red strip: forced offline, the server not answering, or no network on the phone. */
     @JvmStatic
     fun syncBanner(activity: MainActivity) {
+        // Every state or network change passes through here: tell the player when the app turns offline.
+        syncOffline()
         if (!HubConfig.isEnabled()) return
         val strip = activity.bind?.offlineModeTextView ?: return
         val text = when {
