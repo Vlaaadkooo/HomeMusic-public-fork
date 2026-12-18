@@ -4,10 +4,16 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.RenderEffect;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.LayoutInflater;
@@ -20,6 +26,10 @@ import android.widget.ToggleButton;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.res.ResourcesCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.widget.ImageViewCompat;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.session.MediaBrowser;
@@ -35,7 +45,6 @@ import com.eddyizm.tempus.homemusic.HomeSongSheet;
 import com.eddyizm.tempus.homemusic.HubDislikes;
 import com.eddyizm.tempus.homemusic.HubTracks;
 import com.eddyizm.tempus.homemusic.HubWave;
-import com.eddyizm.tempus.homemusic.PlayerSkinColors;
 import com.eddyizm.tempus.homemusic.YandexHeart;
 import com.eddyizm.tempus.model.Download;
 import com.eddyizm.tempus.repository.PlaylistRepository;
@@ -55,6 +64,7 @@ import com.eddyizm.tempus.util.Preferences;
 import com.eddyizm.tempus.viewmodel.HomeViewModel;
 import com.eddyizm.tempus.viewmodel.PlaylistPageViewModel;
 import com.eddyizm.tempus.viewmodel.SongBottomSheetViewModel;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
@@ -91,8 +101,11 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
     private boolean yandexSkin;
     private boolean yandexDownloaded;
     private View yandexWaveBanner;
+    private ImageView yandexWaveBannerImage;
+    private View yandexWaveBannerScrim;
     private ImageView yandexQuickFavoriteIcon;
     private ImageView yandexQuickDownloadIcon;
+    private TextView yandexQuickFavoriteLabel;
     private TextView yandexQuickDownloadLabel;
     private CustomTarget<Bitmap> yandexBannerCoverTarget;
 
@@ -129,6 +142,9 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
         if (song != null) {
             MappingUtil.observeExternalAudioRefresh(getViewLifecycleOwner(), this::updateDownloadButtons);
         }
+        if (yandexSkin) {
+            applyYandexSheetInsets(view);
+        }
     }
 
     @Override
@@ -153,6 +169,13 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
     @Override
     public void onDestroyView() {
         clearYandexBannerTarget();
+        yandexWaveBanner = null;
+        yandexWaveBannerImage = null;
+        yandexWaveBannerScrim = null;
+        yandexQuickFavoriteIcon = null;
+        yandexQuickDownloadIcon = null;
+        yandexQuickFavoriteLabel = null;
+        yandexQuickDownloadLabel = null;
         super.onDestroyView();
     }
 
@@ -424,18 +447,45 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
     }
 
     private void makeYandexBottomSheetTransparent() {
-        if (!(getDialog() instanceof com.google.android.material.bottomsheet.BottomSheetDialog)) return;
-        View sheet = getDialog().findViewById(com.google.android.material.R.id.design_bottom_sheet);
-        if (sheet != null) sheet.setBackgroundColor(Color.TRANSPARENT);
+        if (!(getDialog() instanceof BottomSheetDialog)) return;
+        BottomSheetDialog dialog = (BottomSheetDialog) getDialog();
+        View sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+        if (sheet != null) {
+            sheet.setBackgroundColor(Color.TRANSPARENT);
+            sheet.setBackgroundTintList(null);
+        }
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        }
     }
 
     private void initYandexSheet(View view, ToggleButton favoriteToggle) {
+        Context context = requireContext();
+        styleYandexSheetRoot(view, context);
+
+        TextView title = view.findViewById(R.id.song_title_text_view);
+        if (title != null) {
+            title.setTextColor(YandexHeart.yandexSheetTextPrimaryColor(context));
+            Typeface bold = ResourcesCompat.getFont(context, R.font.inter_bold);
+            if (bold != null) title.setTypeface(bold);
+        }
+        TextView artist = view.findViewById(R.id.song_artist_text_view);
+        if (artist != null) {
+            artist.setTextColor(YandexHeart.yandexSheetTextSecondaryColor(context));
+            Typeface regular = ResourcesCompat.getFont(context, R.font.inter_regular);
+            if (regular != null) artist.setTypeface(regular);
+        }
+
+        styleYandexAssetLinkChips(context);
+
         yandexWaveBanner = view.findViewById(R.id.yandex_sheet_wave_banner);
+        yandexWaveBannerImage = view.findViewById(R.id.yandex_sheet_wave_banner_image);
+        yandexWaveBannerScrim = view.findViewById(R.id.yandex_sheet_wave_banner_scrim);
         if (yandexWaveBanner != null) {
             TextView trackLine = view.findViewById(R.id.yandex_sheet_wave_banner_track);
             if (trackLine != null) {
-                String title = song.getTitle() != null ? song.getTitle() : "";
-                trackLine.setText(getString(R.string.homemusic_player_wave_banner_track, title));
+                String titleText = song.getTitle() != null ? song.getTitle() : "";
+                trackLine.setText(getString(R.string.homemusic_player_wave_banner_track, titleText));
             }
             HubWave.bindSheetRow(yandexWaveBanner, song, this::dismissBottomSheet, fromPlayer);
             if (yandexWaveBanner.getVisibility() == View.VISIBLE) {
@@ -443,16 +493,22 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
             }
         }
 
-        int sheetBackground = YandexHeart.yandexSheetBackgroundColor(requireContext());
+        int sheetBackground = YandexHeart.yandexSheetBackgroundColor(context);
+        int primaryColor = YandexHeart.yandexSheetTextPrimaryColor(context);
+        int quickBackground = YandexHeart.yandexQuickCircleColor(context);
         YandexHeart.applyYandexHeartToggle(favoriteToggle, sheetBackground);
 
         View quickFavorite = view.findViewById(R.id.yandex_sheet_quick_favorite);
         yandexQuickFavoriteIcon = view.findViewById(R.id.yandex_sheet_quick_favorite_icon);
+        yandexQuickFavoriteLabel = view.findViewById(R.id.yandex_sheet_quick_favorite_label);
+        if (yandexQuickFavoriteLabel != null) {
+            yandexQuickFavoriteLabel.setTextColor(primaryColor);
+        }
         if (quickFavorite != null) {
             quickFavorite.setOnClickListener(v -> favoriteToggle.performClick());
         }
         if (yandexQuickFavoriteIcon != null) {
-            final int quickBackground = YandexHeart.yandexQuickCircleColor(requireContext());
+            yandexQuickFavoriteIcon.setBackground(yandexCircleDrawable(quickBackground));
             YandexHeart.applyYandexHeartImage(yandexQuickFavoriteIcon, favoriteToggle.isChecked(), quickBackground);
             favoriteToggle.setOnCheckedChangeListener((buttonView, isChecked) ->
                     YandexHeart.applyYandexHeartImage(yandexQuickFavoriteIcon, isChecked, quickBackground));
@@ -461,6 +517,9 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
         View quickDownload = view.findViewById(R.id.yandex_sheet_quick_download);
         yandexQuickDownloadIcon = view.findViewById(R.id.yandex_sheet_quick_download_icon);
         yandexQuickDownloadLabel = view.findViewById(R.id.yandex_sheet_quick_download_label);
+        if (yandexQuickDownloadIcon != null) {
+            yandexQuickDownloadIcon.setBackground(yandexCircleDrawable(quickBackground));
+        }
         if (quickDownload != null) {
             quickDownload.setOnClickListener(v -> {
                 if (yandexDownloaded) {
@@ -473,28 +532,106 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
         updateYandexQuickDownload();
     }
 
+    private void styleYandexSheetRoot(View root, Context context) {
+        float density = getResources().getDisplayMetrics().density;
+        GradientDrawable background = new GradientDrawable();
+        background.setShape(GradientDrawable.RECTANGLE);
+        background.setColor(YandexHeart.yandexSheetBackgroundColor(context));
+        float radius = 24f * density;
+        background.setCornerRadii(new float[]{radius, radius, radius, radius, 0f, 0f, 0f, 0f});
+        root.setBackground(background);
+        root.setBackgroundTintList(null);
+
+        View header = root.findViewById(R.id.yandex_sheet_header);
+        if (header != null) header.setBackgroundColor(Color.TRANSPARENT);
+        View quickActions = root.findViewById(R.id.yandex_sheet_quick_actions);
+        if (quickActions != null) quickActions.setBackgroundColor(Color.TRANSPARENT);
+        View scroll = root.findViewById(R.id.yandex_sheet_scroll);
+        if (scroll != null) scroll.setBackgroundColor(Color.TRANSPARENT);
+        View options = root.findViewById(R.id.option_linear_layout);
+        if (options != null) options.setBackgroundColor(Color.TRANSPARENT);
+
+        View dragHandle = root.findViewById(R.id.yandex_sheet_drag_handle);
+        if (dragHandle != null) {
+            GradientDrawable handle = new GradientDrawable();
+            handle.setShape(GradientDrawable.RECTANGLE);
+            handle.setColor(YandexHeart.yandexSheetDragHandleColor(context));
+            handle.setCornerRadius(2f * density);
+            dragHandle.setBackground(handle);
+        }
+        View cover = root.findViewById(R.id.song_cover_image_view);
+        if (cover != null) {
+            GradientDrawable coverShape = new GradientDrawable();
+            coverShape.setShape(GradientDrawable.RECTANGLE);
+            coverShape.setColor(YandexHeart.yandexSheetCoverPlaceholderColor(context));
+            coverShape.setCornerRadius(12f * density);
+            cover.setBackground(coverShape);
+        }
+    }
+
+    private GradientDrawable yandexCircleDrawable(int color) {
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(color);
+        return circle;
+    }
+
+    private void styleYandexAssetLinkChips(Context context) {
+        if (assetLinkChipGroup == null) return;
+        assetLinkChipGroup.setBackgroundColor(Color.TRANSPARENT);
+        int circleColor = YandexHeart.yandexQuickCircleColor(context);
+        int primaryColor = YandexHeart.yandexSheetTextPrimaryColor(context);
+        int secondaryColor = YandexHeart.yandexSheetTextSecondaryColor(context);
+        for (int i = 0; i < assetLinkChipGroup.getChildCount(); i++) {
+            View child = assetLinkChipGroup.getChildAt(i);
+            if (!(child instanceof Chip)) continue;
+            Chip chip = (Chip) child;
+            chip.setChipBackgroundColor(ColorStateList.valueOf(circleColor));
+            chip.setChipIconTint(ColorStateList.valueOf(secondaryColor));
+            chip.setChipStrokeWidth(0f);
+            chip.setTextColor(primaryColor);
+        }
+    }
+
+    private void applyYandexSheetInsets(View root) {
+        View options = root.findViewById(R.id.option_linear_layout);
+        if (options == null) return;
+        final int baseBottom = options.getPaddingBottom();
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+            int bottom = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom;
+            options.setPadding(options.getPaddingLeft(), options.getPaddingTop(),
+                    options.getPaddingRight(), baseBottom + bottom);
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(root);
+    }
+
     private void loadYandexBannerBackground() {
         if (!yandexSkin || yandexWaveBanner == null || song == null) return;
         String coverId = song.getCoverArtId();
         if (coverId == null || coverId.isEmpty()) return;
         clearYandexBannerTarget();
+        if (yandexWaveBannerImage != null) {
+            yandexWaveBannerImage.setImageDrawable(null);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                yandexWaveBannerImage.setRenderEffect(null);
+            }
+        }
+        if (yandexWaveBannerScrim != null) yandexWaveBannerScrim.setVisibility(View.GONE);
+
         CustomTarget<Bitmap> target = new CustomTarget<Bitmap>() {
             @Override
             public void onResourceReady(@NonNull Bitmap resource, @Nullable Transition<? super Bitmap> transition) {
-                if (yandexWaveBanner == null) return;
-                int base = PlayerSkinColors.coverColorToBackground(resource);
-                int dark = Color.rgb(
-                        (int) (Color.red(base) * 0.55f),
-                        (int) (Color.green(base) * 0.55f),
-                        (int) (Color.blue(base) * 0.55f)
-                );
-                GradientDrawable gradient = new GradientDrawable(
-                        GradientDrawable.Orientation.LEFT_RIGHT,
-                        new int[]{base, dark}
-                );
-                gradient.setCornerRadius(16f * getResources().getDisplayMetrics().density);
-                yandexWaveBanner.setBackground(gradient);
-                yandexWaveBanner.setClipToOutline(true);
+                ImageView bannerImage = yandexWaveBannerImage;
+                if (bannerImage == null || yandexWaveBanner == null) return;
+                int size = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? 96 : 32;
+                Bitmap small = Bitmap.createScaledBitmap(resource, size, size, true);
+                bannerImage.setImageBitmap(small);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    bannerImage.setRenderEffect(
+                            RenderEffect.createBlurEffect(28f, 28f, Shader.TileMode.CLAMP));
+                }
+                if (yandexWaveBannerScrim != null) yandexWaveBannerScrim.setVisibility(View.VISIBLE);
             }
 
             @Override
@@ -515,9 +652,14 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
 
     private void updateYandexQuickDownload() {
         if (!yandexSkin || yandexQuickDownloadIcon == null) return;
+        Context context = getContext();
+        if (context == null) return;
+        int primaryColor = YandexHeart.yandexSheetTextPrimaryColor(context);
         yandexQuickDownloadIcon.setImageResource(
                 yandexDownloaded ? R.drawable.ic_delete : R.drawable.ic_download);
+        ImageViewCompat.setImageTintList(yandexQuickDownloadIcon, ColorStateList.valueOf(primaryColor));
         if (yandexQuickDownloadLabel != null) {
+            yandexQuickDownloadLabel.setTextColor(primaryColor);
             yandexQuickDownloadLabel.setText(
                     yandexDownloaded ? R.string.song_bottom_sheet_remove : R.string.song_bottom_sheet_download);
         }
@@ -627,7 +769,7 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
     private void bindAssetLinkView(@Nullable View view, @Nullable AssetLinkUtil.AssetLink assetLink) {
         if (view == null) return;
         if (assetLink == null) {
-            AssetLinkUtil.clearLinkAppearance(view);
+            if (!yandexSkin) AssetLinkUtil.clearLinkAppearance(view);
             view.setOnClickListener(null);
             view.setOnLongClickListener(null);
             view.setClickable(false);
@@ -637,7 +779,7 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
 
         view.setClickable(true);
         view.setLongClickable(true);
-        AssetLinkUtil.applyLinkAppearance(view);
+        if (!yandexSkin) AssetLinkUtil.applyLinkAppearance(view);
         view.setOnClickListener(v -> ((MainActivity) requireActivity()).openAssetLink(assetLink, !AssetLinkUtil.TYPE_SONG.equals(assetLink.type)));
         view.setOnLongClickListener(v -> {
             AssetLinkUtil.copyToClipboard(requireContext(), assetLink);

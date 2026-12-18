@@ -74,10 +74,39 @@ fun yandexQuickCircleColor(context: Context): Int =
 fun yandexQuickCircleColor(night: Boolean): Int =
     if (night) 0xFF2A2A2A.toInt() else 0xFFECECEC.toInt()
 
+fun yandexSheetTextPrimaryColor(context: Context): Int =
+    yandexSheetTextPrimaryColor(isNightMode(context))
+
+fun yandexSheetTextPrimaryColor(night: Boolean): Int =
+    if (night) 0xFFFFFFFF.toInt() else 0xFF111111.toInt()
+
+fun yandexSheetTextSecondaryColor(context: Context): Int =
+    yandexSheetTextSecondaryColor(isNightMode(context))
+
+fun yandexSheetTextSecondaryColor(night: Boolean): Int =
+    if (night) 0xFF9A9A9A.toInt() else 0xFF6E6E6E.toInt()
+
+fun yandexSheetTextMutedColor(context: Context): Int =
+    yandexSheetTextMutedColor(isNightMode(context))
+
+fun yandexSheetTextMutedColor(night: Boolean): Int = 0xFF8A8A8A.toInt()
+
+fun yandexSheetDragHandleColor(context: Context): Int =
+    yandexSheetDragHandleColor(isNightMode(context))
+
+fun yandexSheetDragHandleColor(night: Boolean): Int =
+    if (night) 0xFF3A3A3A.toInt() else 0xFFC8C8C8.toInt()
+
+fun yandexSheetCoverPlaceholderColor(context: Context): Int =
+    yandexSheetCoverPlaceholderColor(isNightMode(context))
+
+fun yandexSheetCoverPlaceholderColor(night: Boolean): Int =
+    if (night) 0xFF2A2A2A.toInt() else 0xFFECECEC.toInt()
+
 const val YANDEX_MINI_BACKGROUND_LIGHT = 0xFFEDEDED.toInt()
 const val YANDEX_MINI_BACKGROUND_DARK = 0xFF2B2B2B.toInt()
 const val YANDEX_MINI_TITLE_LIGHT = 0xFF111111.toInt()
-const val YANDEX_MINI_TITLE_DARK = 0xFFF5F5F5.toInt()
+const val YANDEX_MINI_TITLE_DARK = 0xFFFFFFFF.toInt()
 const val YANDEX_MINI_ARTIST_LIGHT = 0xFF6E6E6E.toInt()
 const val YANDEX_MINI_ARTIST_DARK = 0xFFB0B0B0.toInt()
 
@@ -98,3 +127,9 @@ fun yandexMiniArtistColor(context: Context): Int =
 
 fun yandexMiniArtistColor(night: Boolean): Int =
     if (night) YANDEX_MINI_ARTIST_DARK else YANDEX_MINI_ARTIST_LIGHT
+
+fun yandexMiniHeartOutlineColor(context: Context): Int =
+    yandexMiniHeartOutlineColor(isNightMode(context))
+
+fun yandexMiniHeartOutlineColor(night: Boolean): Int =
+    if (night) HEART_OUTLINE_LIGHT else HEART_OUTLINE_DARK

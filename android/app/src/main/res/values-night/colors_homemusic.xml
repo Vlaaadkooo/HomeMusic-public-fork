@@ -10,10 +10,11 @@
     <color name="homemusic_yandex_sheet_quick_circle">#2A2A2A</color>
     <color name="homemusic_yandex_sheet_text_primary">#FFFFFF</color>
     <color name="homemusic_yandex_sheet_text_secondary">#9A9A9A</color>
-    <color name="homemusic_yandex_sheet_text_muted">#9A9A9A</color>
+    <color name="homemusic_yandex_sheet_text_muted">#8A8A8A</color>
     <color name="homemusic_yandex_sheet_wave_text">#FFFFFF</color>
+    <color name="homemusic_yandex_sheet_wave_overlay">#59000000</color>
     <!-- Yandex mini-player pill: light values in values/colors_homemusic.xml. -->
     <color name="homemusic_yandex_mini_background">#2B2B2B</color>
-    <color name="homemusic_yandex_mini_title">#F5F5F5</color>
+    <color name="homemusic_yandex_mini_title">#FFFFFF</color>
     <color name="homemusic_yandex_mini_artist">#B0B0B0</color>
 </resources>

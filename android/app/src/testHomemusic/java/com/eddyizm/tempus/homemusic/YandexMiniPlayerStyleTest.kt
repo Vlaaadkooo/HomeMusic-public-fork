@@ -16,7 +16,7 @@ class YandexMiniPlayerStyleTest {
         assertEquals(0xFFEDEDED.toInt(), yandexMiniBackgroundColor(false))
         assertEquals(0xFF2B2B2B.toInt(), yandexMiniBackgroundColor(true))
         assertEquals(0xFF111111.toInt(), yandexMiniTitleColor(false))
-        assertEquals(0xFFF5F5F5.toInt(), yandexMiniTitleColor(true))
+        assertEquals(0xFFFFFFFF.toInt(), yandexMiniTitleColor(true))
         assertEquals(0xFF6E6E6E.toInt(), yandexMiniArtistColor(false))
         assertEquals(0xFFB0B0B0.toInt(), yandexMiniArtistColor(true))
     }
@@ -37,5 +37,16 @@ class YandexMiniPlayerStyleTest {
         assertEquals(10, intConstant("YANDEX_MINI_COVER_RADIUS_DP"))
         assertEquals(14, intConstant("YANDEX_MINI_TITLE_SIZE_SP"))
         assertEquals(12, intConstant("YANDEX_MINI_ARTIST_SIZE_SP"))
+        assertEquals(12, intConstant("YANDEX_MINI_TEXT_MARGIN_DP"))
+        assertEquals(22, intConstant("YANDEX_MINI_BUTTON_SIZE_DP"))
+        assertEquals(26, intConstant("YANDEX_MINI_PLAY_BUTTON_SIZE_DP"))
+        assertEquals(8, intConstant("YANDEX_MINI_BUTTON_SPACING_DP"))
+        assertEquals(12, intConstant("YANDEX_MINI_HEART_MARGIN_DP"))
+    }
+
+    @Test
+    fun miniPlayerHeartOutlineMatchesDayAndNightSpec() {
+        assertEquals(HEART_OUTLINE_DARK, yandexMiniHeartOutlineColor(false))
+        assertEquals(HEART_OUTLINE_LIGHT, yandexMiniHeartOutlineColor(true))
     }
 }

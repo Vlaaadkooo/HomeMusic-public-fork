@@ -70,6 +70,11 @@ public class PlayerBottomSheetFragment extends Fragment {
     private static final int YANDEX_MINI_COVER_RADIUS_DP = 10;
     private static final int YANDEX_MINI_TITLE_SIZE_SP = 14;
     private static final int YANDEX_MINI_ARTIST_SIZE_SP = 12;
+    private static final int YANDEX_MINI_TEXT_MARGIN_DP = 12;
+    private static final int YANDEX_MINI_BUTTON_SIZE_DP = 22;
+    private static final int YANDEX_MINI_PLAY_BUTTON_SIZE_DP = 26;
+    private static final int YANDEX_MINI_BUTTON_SPACING_DP = 8;
+    private static final int YANDEX_MINI_HEART_MARGIN_DP = 12;
 
     private boolean yandexSkin;
     private boolean remoteVisible = false;
@@ -179,12 +184,10 @@ public class PlayerBottomSheetFragment extends Fragment {
             ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) rootParams;
             params.width = ViewGroup.LayoutParams.MATCH_PARENT;
             params.height = dp(YANDEX_MINI_HEIGHT_DP);
-            params.setMargins(
-                    dp(YANDEX_MINI_SIDE_MARGIN_DP),
-                    0,
-                    dp(YANDEX_MINI_SIDE_MARGIN_DP),
-                    dp(YANDEX_MINI_BOTTOM_MARGIN_DP)
-            );
+            params.topMargin = 0;
+            params.bottomMargin = dp(YANDEX_MINI_BOTTOM_MARGIN_DP);
+            params.setMarginStart(dp(YANDEX_MINI_SIDE_MARGIN_DP));
+            params.setMarginEnd(dp(YANDEX_MINI_SIDE_MARGIN_DP));
             root.setLayoutParams(params);
         }
         ViewGroup.LayoutParams containerParams = bind.playerHeaderContainer.getLayoutParams();
@@ -213,6 +216,7 @@ public class PlayerBottomSheetFragment extends Fragment {
         title.setSingleLine(true);
         title.setMaxLines(1);
         title.setEllipsize(TextUtils.TruncateAt.END);
+        applyYandexStartMargin(title, dp(YANDEX_MINI_TEXT_MARGIN_DP));
         android.graphics.Typeface medium = ResourcesCompat.getFont(context, R.font.inter_medium);
         if (medium != null) title.setTypeface(medium);
 
@@ -222,6 +226,7 @@ public class PlayerBottomSheetFragment extends Fragment {
         artist.setSingleLine(true);
         artist.setMaxLines(1);
         artist.setEllipsize(TextUtils.TruncateAt.END);
+        applyYandexStartMargin(artist, dp(YANDEX_MINI_TEXT_MARGIN_DP));
         android.graphics.Typeface regular = ResourcesCompat.getFont(context, R.font.inter_regular);
         if (regular != null) artist.setTypeface(regular);
 
@@ -231,17 +236,49 @@ public class PlayerBottomSheetFragment extends Fragment {
         headerBinding.playerHeaderRewindMediaButton.setVisibility(View.GONE);
         headerBinding.playerHeaderFastForwardMediaButton.setVisibility(View.GONE);
 
-        ColorStateList iconTint = ColorStateList.valueOf(titleColor);
         View prev = root.findViewById(R.id.player_header_prev_media_button);
-        if (prev != null) ViewCompat.setBackgroundTintList(prev, iconTint);
-        ViewCompat.setBackgroundTintList(headerBinding.playerHeaderNextMediaButton, iconTint);
-        ViewCompat.setBackgroundTintList(headerBinding.playerHeaderButton, iconTint);
-
+        View next = headerBinding.playerHeaderNextMediaButton;
+        View play = headerBinding.playerHeaderButton;
         View heart = root.findViewById(R.id.player_header_heart_media_button);
+        applyYandexButtonGeometry(prev, YANDEX_MINI_BUTTON_SIZE_DP, YANDEX_MINI_BUTTON_SPACING_DP);
+        applyYandexButtonGeometry(play, YANDEX_MINI_PLAY_BUTTON_SIZE_DP, YANDEX_MINI_BUTTON_SPACING_DP);
+        applyYandexButtonGeometry(next, YANDEX_MINI_BUTTON_SIZE_DP, YANDEX_MINI_BUTTON_SPACING_DP);
+        applyYandexButtonGeometry(heart, YANDEX_MINI_BUTTON_SIZE_DP, YANDEX_MINI_HEART_MARGIN_DP);
+
+        ColorStateList iconTint = ColorStateList.valueOf(titleColor);
+        if (prev != null) ViewCompat.setBackgroundTintList(prev, iconTint);
+        ViewCompat.setBackgroundTintList(next, iconTint);
+        ViewCompat.setBackgroundTintList(play, iconTint);
+
         if (heart instanceof CompoundButton) {
             yandexHeartButton = (CompoundButton) heart;
             YandexHeart.applyYandexHeartToggle(yandexHeartButton, background);
         }
+    }
+
+    private void applyYandexStartMargin(View view, int px) {
+        ViewGroup.LayoutParams params = view.getLayoutParams();
+        if (params instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) params;
+            margins.setMarginStart(px);
+            view.setLayoutParams(margins);
+        }
+    }
+
+    private void applyYandexButtonGeometry(@Nullable View view, int sizeDp, int endMarginDp) {
+        if (view == null) return;
+        ViewGroup.LayoutParams params = view.getLayoutParams();
+        if (params != null) {
+            params.width = dp(sizeDp);
+            params.height = dp(sizeDp);
+            if (params instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) params;
+                margins.setMarginStart(0);
+                margins.setMarginEnd(dp(endMarginDp));
+            }
+            view.setLayoutParams(params);
+        }
+        view.setPadding(0, 0, 0, 0);
     }
 
     private void initYandexHeader() {

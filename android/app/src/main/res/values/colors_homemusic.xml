@@ -17,6 +17,7 @@
     <color name="homemusic_yandex_sheet_text_secondary">#6E6E6E</color>
     <color name="homemusic_yandex_sheet_text_muted">#8A8A8A</color>
     <color name="homemusic_yandex_sheet_wave_text">#FFFFFF</color>
+    <color name="homemusic_yandex_sheet_wave_overlay">#59000000</color>
     <!-- Yandex mini-player pill (HomeMusic); dark values in values-night. -->
     <color name="homemusic_yandex_mini_background">#EDEDED</color>
     <color name="homemusic_yandex_mini_title">#111111</color>

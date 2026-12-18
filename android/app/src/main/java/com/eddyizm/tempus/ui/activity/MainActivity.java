@@ -313,7 +313,7 @@ public class MainActivity extends BaseActivity {
         }
     }
 
-    /** The Yandex mini-player pill adds 12dp height and a 12dp bottom margin over the classic bar. */
+    /** The Yandex pill is 64dp + 12dp bottom margin = 76dp versus the classic 56dp bar (+20dp). */
     private int miniPlayerPeekHeight(int classicDp) {
         return Preferences.PLAYER_SKIN_YANDEX.equals(Preferences.getPlayerSkin())
                 ? classicDp + 20 : classicDp;

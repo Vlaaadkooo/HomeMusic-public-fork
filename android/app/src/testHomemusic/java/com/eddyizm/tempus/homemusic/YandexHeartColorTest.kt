@@ -36,6 +36,20 @@ class YandexHeartColorTest {
     }
 
     @Test
+    fun sheetHeaderAndRowPaletteMatchesThemeSpec() {
+        assertEquals(0xFFFFFFFF.toInt(), yandexSheetTextPrimaryColor(true))
+        assertEquals(0xFF111111.toInt(), yandexSheetTextPrimaryColor(false))
+        assertEquals(0xFF9A9A9A.toInt(), yandexSheetTextSecondaryColor(true))
+        assertEquals(0xFF6E6E6E.toInt(), yandexSheetTextSecondaryColor(false))
+        assertEquals(0xFF8A8A8A.toInt(), yandexSheetTextMutedColor(true))
+        assertEquals(0xFF8A8A8A.toInt(), yandexSheetTextMutedColor(false))
+        assertEquals(0xFF3A3A3A.toInt(), yandexSheetDragHandleColor(true))
+        assertEquals(0xFFC8C8C8.toInt(), yandexSheetDragHandleColor(false))
+        assertEquals(0xFF2A2A2A.toInt(), yandexSheetCoverPlaceholderColor(true))
+        assertEquals(0xFFECECEC.toInt(), yandexSheetCoverPlaceholderColor(false))
+    }
+
+    @Test
     fun sheetThemeFollowsDayAndNightPalette() {
         assertEquals(0xFFF7F7F7.toInt(), yandexSheetBackgroundColor(false))
         assertEquals(0xFF181818.toInt(), yandexSheetBackgroundColor(true))

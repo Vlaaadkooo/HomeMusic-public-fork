@@ -23,11 +23,12 @@
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">52dp</item>
         <item name="android:gravity">center_vertical|start</item>
-        <item name="android:background">?attr/selectableItemBackground</item>
+        <item name="android:background">@android:color/transparent</item>
+        <item name="android:foreground">?attr/selectableItemBackground</item>
         <item name="android:clickable">true</item>
         <item name="android:focusable">true</item>
-        <item name="android:paddingStart">20dp</item>
-        <item name="android:paddingEnd">20dp</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
         <item name="android:drawablePadding">16dp</item>
         <item name="android:drawableTint">@color/homemusic_yandex_sheet_text_primary</item>
         <item name="android:textColor">@color/homemusic_yandex_sheet_text_primary</item>

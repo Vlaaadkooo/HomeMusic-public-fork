@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/yandex_sheet_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_yandex_sheet"
@@ -15,11 +16,13 @@
         android:background="@drawable/bg_yandex_drag_handle" />
 
     <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/yandex_sheet_header"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="20dp"
+        android:layout_marginStart="16dp"
         android:layout_marginTop="12dp"
-        android:layout_marginEnd="20dp">
+        android:layout_marginEnd="16dp"
+        android:background="@android:color/transparent">
 
         <ImageView
             android:id="@+id/song_cover_image_view"
@@ -27,6 +30,7 @@
             android:layout_height="72dp"
             android:background="@drawable/bg_yandex_cover_12dp"
             android:clipToOutline="true"
+            android:scaleType="centerCrop"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent" />
@@ -39,6 +43,9 @@
             android:checked="false"
             android:foreground="?android:attr/selectableItemBackgroundBorderless"
             android:gravity="center"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
             android:text=""
             android:textOff=""
             android:textOn=""
@@ -82,30 +89,44 @@
     </androidx.constraintlayout.widget.ConstraintLayout>
 
     <include
-        android:id="@+id/song_asset_link_row"
         layout="@layout/view_asset_link_row"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingStart="20dp"
-        android:paddingEnd="20dp" />
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp" />
 
     <FrameLayout
         android:id="@+id/yandex_sheet_wave_banner"
         android:layout_width="match_parent"
         android:layout_height="56dp"
-        android:layout_marginStart="20dp"
+        android:layout_marginStart="16dp"
         android:layout_marginTop="12dp"
-        android:layout_marginEnd="20dp"
+        android:layout_marginEnd="16dp"
         android:background="@drawable/bg_yandex_sheet_wave_banner"
         android:clickable="true"
         android:clipToOutline="true"
         android:focusable="true"
         android:visibility="gone">
 
+        <ImageView
+            android:id="@+id/yandex_sheet_wave_banner_image"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop" />
+
+        <View
+            android:id="@+id/yandex_sheet_wave_banner_scrim"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/homemusic_yandex_sheet_wave_overlay"
+            android:visibility="gone" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:gravity="center_vertical"
+            android:background="@android:color/transparent"
+            android:gravity="center"
             android:orientation="vertical"
             android:paddingStart="16dp"
             android:paddingEnd="16dp">
@@ -114,8 +135,10 @@
                 android:id="@+id/yandex_sheet_wave_banner_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:alpha="0.85"
                 android:ellipsize="end"
                 android:fontFamily="@font/inter"
+                android:gravity="center"
                 android:singleLine="true"
                 android:text="@string/homemusic_player_wave_banner_title"
                 android:textColor="@color/homemusic_yandex_sheet_wave_text"
@@ -127,6 +150,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:fontFamily="@font/inter"
+                android:gravity="center"
                 android:singleLine="true"
                 android:textColor="@color/homemusic_yandex_sheet_wave_text"
                 android:textFontWeight="700"
@@ -139,16 +163,16 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
-        android:gravity="center_vertical"
+        android:background="@android:color/transparent"
+        android:gravity="center"
         android:orientation="horizontal"
-        android:paddingStart="20dp"
-        android:paddingEnd="20dp">
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp">
 
         <LinearLayout
             android:id="@+id/yandex_sheet_quick_favorite"
-            android:layout_width="wrap_content"
+            android:layout_width="96dp"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="20dp"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:clickable="true"
             android:focusable="true"
@@ -159,6 +183,7 @@
                 android:id="@+id/yandex_sheet_quick_favorite_icon"
                 android:layout_width="56dp"
                 android:layout_height="56dp"
+                android:layout_gravity="center_horizontal"
                 android:background="@drawable/bg_yandex_quick_circle"
                 android:contentDescription="@string/homemusic_player_like"
                 android:importantForAccessibility="no"
@@ -167,11 +192,14 @@
                 app:srcCompat="@drawable/ic_yandex_heart_inactive" />
 
             <TextView
-                android:layout_width="wrap_content"
+                android:id="@+id/yandex_sheet_quick_favorite_label"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
+                android:ellipsize="end"
                 android:fontFamily="@font/inter"
-                android:singleLine="true"
+                android:gravity="center"
+                android:maxLines="2"
                 android:text="@string/homemusic_player_like"
                 android:textColor="@color/homemusic_yandex_sheet_text_primary"
                 android:textSize="12sp" />
@@ -179,7 +207,7 @@
 
         <LinearLayout
             android:id="@+id/yandex_sheet_quick_download"
-            android:layout_width="wrap_content"
+            android:layout_width="96dp"
             android:layout_height="wrap_content"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:clickable="true"
@@ -191,6 +219,7 @@
                 android:id="@+id/yandex_sheet_quick_download_icon"
                 android:layout_width="56dp"
                 android:layout_height="56dp"
+                android:layout_gravity="center_horizontal"
                 android:background="@drawable/bg_yandex_quick_circle"
                 android:importantForAccessibility="no"
                 android:padding="16dp"
@@ -200,11 +229,13 @@
 
             <TextView
                 android:id="@+id/yandex_sheet_quick_download_label"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
+                android:ellipsize="end"
                 android:fontFamily="@font/inter"
-                android:singleLine="true"
+                android:gravity="center"
+                android:maxLines="2"
                 android:text="@string/song_bottom_sheet_download"
                 android:textColor="@color/homemusic_yandex_sheet_text_primary"
                 android:textSize="12sp" />
@@ -212,13 +243,16 @@
     </LinearLayout>
 
     <ScrollView
+        android:id="@+id/yandex_sheet_scroll"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content">
+        android:layout_height="wrap_content"
+        android:background="@android:color/transparent">
 
         <LinearLayout
             android:id="@+id/option_linear_layout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:background="@android:color/transparent"
             android:orientation="vertical"
             android:paddingTop="8dp"
             android:paddingBottom="12dp">
