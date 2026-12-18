@@ -90,6 +90,7 @@ class SettingsFragment2 : Fragment() {
     private var mainViewModel: MainViewModel? = null
     private var musicFolders: List<MusicFolder> = emptyList()
     private var foldersObserved = false
+    private var currentSection: SettingSection? = null
     private var activeSubmenu: String? = null
 
     private var mediaServiceBinder: BaseMediaService.LocalBinder? = null
@@ -121,7 +122,7 @@ class SettingsFragment2 : Fragment() {
 
     private val submenuBackCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
-            closeSubmenu()
+            if (!handleBack()) activityRef?.navController?.navigateUp()
         }
     }
 
@@ -142,7 +143,11 @@ class SettingsFragment2 : Fragment() {
         activityRef = activity as? MainActivity
         isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         searchQuery = UIUtil.normalizeForSearch(savedInstanceState?.getString(STATE_SEARCH) ?: "").trim()
+        currentSection = savedInstanceState?.getString(STATE_SECTION)?.let { name ->
+            SettingSection.entries.firstOrNull { it.name == name }
+        }
         activeSubmenu = savedInstanceState?.getString(STATE_SUBMENU)
+        if (currentSection == null) activeSubmenu = null
     }
 
     override fun onCreateView(
@@ -162,7 +167,7 @@ class SettingsFragment2 : Fragment() {
         settingViewModel = ViewModelProvider(requireActivity()).get(SettingViewModel::class.java)
         mainViewModel = ViewModelProvider(requireActivity()).get(MainViewModel::class.java)
         requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, submenuBackCallback)
-        submenuBackCallback.isEnabled = activeSubmenu != null
+        submenuBackCallback.isEnabled = activeSubmenu != null || currentSection != null
         setupActionHandlers()
         refreshThemeSummary()
         refreshEqualizerVisibility(refresh = false)
@@ -218,6 +223,7 @@ class SettingsFragment2 : Fragment() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_SEARCH, searchQuery)
+        outState.putString(STATE_SECTION, currentSection?.name)
         outState.putString(STATE_SUBMENU, activeSubmenu)
     }
 
@@ -228,7 +234,6 @@ class SettingsFragment2 : Fragment() {
         _binding = null
         foldersObserved = false
         musicFolders = emptyList()
-        activeSubmenu = null
         dynamicSubtitles.clear()
         dynamicEnabled.clear()
         dynamicVisible.clear()
@@ -262,10 +267,13 @@ class SettingsFragment2 : Fragment() {
                         return true
                     }
                 })
+                if (searchQuery.isNotEmpty()) {
+                    searchView.setQuery(searchQuery, false)
+                }
             }
         }
         binding.settings2Toolbar.setNavigationOnClickListener {
-            if (!closeSubmenu()) activityRef?.navController?.navigateUp()
+            if (!handleBack()) activityRef?.navController?.navigateUp()
         }
         updateToolbarTitle()
     }
@@ -341,7 +349,6 @@ class SettingsFragment2 : Fragment() {
         clickHandlers["logout"] = { activityRef?.quit() }
         clickHandlers["network_ping_timeout_base"] = { showPingTimeoutDialog() }
         clickHandlers["theme"] = { openThemeSettings() }
-        clickHandlers["advanced"] = { openSubmenu(SUBMENU_ADVANCED) }
         clickHandlers["lan_playback"] = {
             startActivity(Intent(requireContext(), LanPlaybackActivity::class.java))
         }
@@ -628,9 +635,31 @@ class SettingsFragment2 : Fragment() {
         mediaServiceBinder = null
     }
 
+    private fun openSection(section: SettingSection) {
+        currentSection = section
+        activeSubmenu = null
+        updateBackCallback()
+        updateToolbarTitle()
+        clearSearch()
+        refreshSettingRows()
+        _binding?.settings2Recycler?.scrollToPosition(0)
+    }
+
+    private fun closeSection(): Boolean {
+        if (currentSection == null) return false
+        currentSection = null
+        activeSubmenu = null
+        updateBackCallback()
+        updateToolbarTitle()
+        clearSearch()
+        refreshSettingRows()
+        _binding?.settings2Recycler?.scrollToPosition(0)
+        return true
+    }
+
     private fun openSubmenu(key: String) {
         activeSubmenu = key
-        submenuBackCallback.isEnabled = true
+        updateBackCallback()
         updateToolbarTitle()
         clearSearch()
         refreshSettingRows()
@@ -640,7 +669,7 @@ class SettingsFragment2 : Fragment() {
     private fun closeSubmenu(): Boolean {
         if (activeSubmenu == null) return false
         activeSubmenu = null
-        submenuBackCallback.isEnabled = false
+        updateBackCallback()
         updateToolbarTitle()
         clearSearch()
         refreshSettingRows()
@@ -648,21 +677,29 @@ class SettingsFragment2 : Fragment() {
         return true
     }
 
+    private fun handleBack(): Boolean = closeSubmenu() || closeSection()
+
+    private fun updateBackCallback() {
+        submenuBackCallback.isEnabled = activeSubmenu != null || currentSection != null
+    }
+
     private fun updateToolbarTitle() {
         val toolbar = _binding?.settings2Toolbar ?: return
-        toolbar.title = when (activeSubmenu) {
-            SUBMENU_ADVANCED -> getString(R.string.settings2_section_advanced)
-            SUBMENU_ANDROID_AUTO -> getString(R.string.settings_androidauto)
+        val section = currentSection
+        toolbar.title = when {
+            activeSubmenu == SUBMENU_ANDROID_AUTO -> getString(R.string.settings_androidauto)
+            section != null -> getString(section.titleRes)
             else -> getString(R.string.menu_settings_button)
         }
     }
 
     private fun clearSearch() {
-        if (searchQuery.isEmpty()) return
         searchQuery = ""
         val searchView = _binding?.settings2Toolbar?.menu
-            ?.findItem(R.id.action_search)?.actionView as? SearchView
-        searchView?.setQuery("", false)
+            ?.findItem(R.id.action_search)?.actionView as? SearchView ?: return
+        if (!searchView.query.isNullOrEmpty()) {
+            searchView.setQuery("", false)
+        }
     }
 
     private fun observeMusicFolders() {
@@ -795,29 +832,41 @@ class SettingsFragment2 : Fragment() {
     private fun applyFilter(query: String) {
         searchQuery = UIUtil.normalizeForSearch(query).trim()
         val entries = ArrayList<SettingItem>()
-        if (searchQuery.isEmpty()) {
+        val section = currentSection
+        if (section == null) {
+            val childMatches = if (searchQuery.isEmpty()) {
+                emptyMap()
+            } else {
+                SettingSection.entries.associateWith { key ->
+                    sectionChildItems(key).any { child ->
+                        isVisibleForFlavor(child) && matchesQuery(child, searchQuery)
+                    }
+                }
+            }
             for (item in allItems) {
-                if (item is SettingItem.SectionHeader || isVisibleForFlavor(item)) entries.add(item)
+                val itemSection = item.section
+                if (searchQuery.isEmpty() ||
+                    matchesQuery(item, searchQuery) ||
+                    (itemSection != null && childMatches[itemSection] == true)
+                ) {
+                    entries.add(item)
+                }
             }
         } else {
-            var pendingHeader: SettingItem.SectionHeader? = null
-            var sectionMatches = false
             for (item in allItems) {
-                if (item is SettingItem.SectionHeader) {
-                    pendingHeader = item
-                    sectionMatches = matchesQuery(item, searchQuery)
-                    continue
-                }
                 if (!isVisibleForFlavor(item)) continue
-                if (!sectionMatches && !matchesQuery(item, searchQuery)) continue
-                pendingHeader?.let {
-                    entries.add(it)
-                    pendingHeader = null
-                }
-                entries.add(item)
+                if (searchQuery.isEmpty() || matchesQuery(item, searchQuery)) entries.add(item)
             }
         }
         adapter?.submitList(entries)
+    }
+
+    private fun sectionChildItems(section: SettingSection): List<SettingItem> {
+        val items = buildSectionItems(section)
+        if (section != SettingSection.Integrations) return items
+        val androidAuto = items.firstOrNull { it.key == SUBMENU_ANDROID_AUTO } ?: return items
+        if (!isVisibleForFlavor(androidAuto)) return items
+        return items + buildAndroidAutoItems()
     }
 
     private fun matchesQuery(item: SettingItem, query: String): Boolean {
@@ -1248,213 +1297,221 @@ class SettingsFragment2 : Fragment() {
             default = true),
     )
 
-    private fun buildSettingItems(): List<SettingItem> {
-        if (activeSubmenu == SUBMENU_ADVANCED) return buildAdvancedItems()
-        if (activeSubmenu == SUBMENU_ANDROID_AUTO) return buildAndroidAutoItems()
-        val items = ArrayList<SettingItem>()
-        fun add(section: SettingSection, rows: List<SettingItem>) {
-            if (rows.isEmpty()) return
-            items.add(
-                SettingItem.SectionHeader(
-                    title = getString(section.titleRes),
-                    section = section,
-                    iconRes = section.iconRes,
-                )
+    private fun buildRootItems(): List<SettingItem> =
+        SettingSection.entries.map { section ->
+            SettingItem.Submenu(
+                key = rootSectionKey(section),
+                onClick = { openSection(section) },
+                title = getString(section.titleRes),
+                subtitle = if (section == SettingSection.Advanced) {
+                    getString(R.string.settings2_advanced_summary)
+                } else {
+                    null
+                },
+                iconRes = section.iconRes,
+                section = section,
             )
-            items.addAll(rows)
         }
 
-        add(SettingSection.Account, buildAccountItems())
+    private fun rootSectionKey(section: SettingSection): String =
+        "settings2_section_${section.name}"
 
-        add(SettingSection.Library, buildLibraryItems())
-
-        add(SettingSection.Appearance, buildAppearanceItems())
-
-        add(SettingSection.Sound, buildSoundItems())
-
-        add(SettingSection.Player, listOf(
-            switchItem(SettingSection.Player, "continuous_play",
-                R.string.settings_continuous_play_title,
-                subtitleRes = R.string.settings_continuous_play_summary,
-                default = true,
-                iconRes = R.drawable.ic_play),
-            choiceItem(SettingSection.Player, "player_skin",
-                R.string.settings_player_design,
-                choices(R.array.player_skin_titles, R.array.player_skin_values),
-                default = "classic",
-                iconRes = R.drawable.ic_home),
-            switchItem(SettingSection.Player, "homemusic_smart_shuffle_in_modes",
-                R.string.homemusic_settings_smart_shuffle,
-                subtitleRes = R.string.homemusic_settings_smart_shuffle_summary,
-                default = true),
-            switchItem(SettingSection.Player, "allow_playlist_duplicates",
-                R.string.settings_allow_playlist_duplicates,
-                subtitleRes = R.string.settings_allow_playlist_duplicates_summary),
-            choiceItem(SettingSection.Player, "home_sort_playlists",
-                R.string.settings_playlist_sort,
-                choices(R.array.playlist_sort_option_titles, R.array.playlist_sort_option_values),
-                default = "ORDER_BY_NAME"),
-        ))
-
-        add(SettingSection.DataCache, listOf(
-            choiceItem(SettingSection.DataCache, "streaming_cache_size",
-                R.string.settings_streaming_cache_size,
-                choices(R.array.streaming_cache_size_titles, R.array.streaming_cache_size_values),
-                default = "256",
-                iconRes = R.drawable.ic_download),
-            choiceItem(SettingSection.DataCache, "image_cache_size",
-                R.string.settings_covers_cache,
-                choices(R.array.pref_cache_size_titles, R.array.pref_cache_size_values),
-                default = "500",
-                iconRes = R.drawable.ic_albums),
-            switchItem(SettingSection.DataCache, "wifi_only",
-                R.string.settings_wifi_only_title,
-                subtitleRes = R.string.settings_wifi_only_summary),
-            switchItem(SettingSection.DataCache, "download_wifi_only",
-                R.string.settings_download_wifi_only_title,
-                subtitleRes = R.string.settings_download_wifi_only_summary),
-            switchItem(SettingSection.DataCache, "data_saving_mode",
-                R.string.settings_data_saving_mode_title,
-                subtitleRes = R.string.settings_data_saving_mode_summary),
-            switchItem(SettingSection.DataCache, "sync_starred_tracks_for_offline_use",
-                R.string.settings_sync_starred_tracks_for_offline_use_title,
-                subtitleRes = R.string.settings_sync_starred_tracks_for_offline_use_summary),
-            switchItem(SettingSection.DataCache, "sync_starred_albums_for_offline_use",
-                R.string.settings_sync_starred_albums_for_offline_use_title,
-                subtitleRes = R.string.settings_sync_starred_albums_for_offline_use_summary),
-            switchItem(SettingSection.DataCache, "sync_starred_artists_for_offline_use",
-                R.string.settings_sync_starred_artists_for_offline_use_title,
-                subtitleRes = R.string.settings_sync_starred_artists_for_offline_use_summary),
-            choiceItem(SettingSection.DataCache, "song_preload_buffer",
-                R.string.settings_song_preload_buffer,
-                choices(R.array.song_preload_buffer_titles, R.array.song_preload_buffer_values),
-                default = "60",
-                subtitleRes = R.string.settings_song_preload_buffer_summary,
-                iconRes = R.drawable.ic_timer),
-            submenuItem(SettingSection.DataCache, "streaming_cache_storage",
-                R.string.settings_streaming_cache_storage_title),
-            submenuItem(SettingSection.DataCache, "download_storage",
-                R.string.settings_download_storage_title,
-                iconRes = R.drawable.ic_folder),
-            actionItem(SettingSection.DataCache, "delete_download_storage",
-                R.string.settings_delete_download_storage_title,
-                subtitleRes = R.string.settings_delete_download_storage_summary),
-            choiceItem(SettingSection.DataCache, "homemusic_offline_storage_limit",
-                R.string.homemusic_settings_offline_storage,
-                choices(R.array.homemusic_offline_storage_titles, R.array.homemusic_offline_storage_values),
-                default = "512",
-                iconRes = R.drawable.ic_file_download),
-            actionItem(SettingSection.DataCache, "homemusic_offline_clear",
-                R.string.homemusic_settings_offline_clear),
-        ))
-
-        add(SettingSection.Transcoding, listOf(
-            switchItem(SettingSection.Transcoding, "audio_transcode_priority",
-                R.string.settings_audio_transcode_priority_title,
-                subtitleRes = R.string.settings_audio_transcode_priority_summary,
-                iconRes = R.drawable.ic_transcode),
-            choiceItem(SettingSection.Transcoding, "audio_transcode_format_wifi",
-                R.string.settings_audio_transcode_format_wifi,
-                choices(R.array.audio_transcode_format_wifi_list_titles,
-                    R.array.audio_transcode_format_wifi_list_values),
-                default = "raw",
-                iconRes = R.drawable.ic_server_transcode_priority),
-            choiceItem(SettingSection.Transcoding, "max_bitrate_wifi",
-                R.string.settings_max_bitrate_wifi,
-                choices(R.array.max_bitrate_wifi_list_titles, R.array.max_bitrate_wifi_list_values),
-                default = "0"),
-            choiceItem(SettingSection.Transcoding, "audio_transcode_format_mobile",
-                R.string.settings_audio_transcode_format_mobile,
-                choices(R.array.audio_transcode_format_mobile_list_titles,
-                    R.array.audio_transcode_format_mobile_list_values),
-                default = "raw"),
-            choiceItem(SettingSection.Transcoding, "max_bitrate_mobile",
-                R.string.settings_max_bitrate_mobile,
-                choices(R.array.max_bitrate_mobile_list_titles, R.array.max_bitrate_mobile_list_values),
-                default = "0"),
-            switchItem(SettingSection.Transcoding, "audio_transcode_download",
-                R.string.settings_audio_transcode_download_title,
-                subtitleRes = R.string.settings_audio_transcode_download_summary),
-            switchItem(SettingSection.Transcoding, "audio_transcode_download_priority",
-                R.string.settings_audio_transcode_download_priority_title,
-                subtitleRes = R.string.settings_audio_transcode_download_priority_summary),
-            choiceItem(SettingSection.Transcoding, "audio_transcode_format_download",
-                R.string.settings_audio_transcode_format_download,
-                choices(R.array.audio_transcode_format_download_list_titles,
-                    R.array.audio_transcode_format_download_list_values),
-                default = "raw"),
-            choiceItem(SettingSection.Transcoding, "max_bitrate_download",
-                R.string.settings_max_bitrate_download,
-                choices(R.array.max_bitrate_download_list_titles, R.array.max_bitrate_download_list_values),
-                default = "0"),
-        ))
-
-        add(SettingSection.Integrations, listOf(
-            actionItem(SettingSection.Integrations, "lan_playback",
-                R.string.lan_title,
-                iconRes = R.drawable.ic_lan_remote),
-            submenuItem(SettingSection.Integrations, "settings_androidauto_category_key",
-                R.string.settings_androidauto,
-                iconRes = R.drawable.ic_home_land),
-        ))
-
-        add(SettingSection.About, listOf(
-            SettingItem.InfoItem(
-                key = "version",
-                title = getString(R.string.settings_version_title),
-                subtitle = getString(
-                    R.string.settings2_version_summary,
-                    BuildConfig.VERSION_NAME,
-                    BuildConfig.VERSION_CODE,
-                ),
-                iconRes = R.drawable.ic_info_stream,
-                section = SettingSection.About,
-            ),
-            actionItem(SettingSection.About, "homemusic_check_update",
-                R.string.homemusic_settings_check_update,
-                iconRes = R.drawable.ic_refresh),
-            linkItem(R.string.settings2_source_tempus_url,
-                R.string.settings2_source_tempus_title,
-                R.string.settings2_source_tempus_summary,
-                R.drawable.ic_link),
-            linkItem(R.string.settings2_source_homemusic_url,
-                R.string.settings2_source_homemusic_title,
-                R.string.settings2_source_homemusic_summary,
-                R.drawable.ic_link),
-            linkItem(R.string.settings2_source_homemusic_alt_url,
-                R.string.settings2_source_homemusic_alt_title,
-                R.string.settings2_source_homemusic_alt_summary,
-                R.drawable.ic_link),
-            linkItem(R.string.settings_support_discussion_link,
-                R.string.settings_support_title,
-                R.string.settings_support_summary,
-                R.drawable.ic_link),
-            linkItem(R.string.undraw_url,
-                R.string.undraw_page,
-                R.string.undraw_thanks,
-                R.drawable.ic_link),
-            SettingItem.InfoItem(
-                key = "about_gratitude",
-                title = getString(R.string.settings2_about_gratitude),
-                iconRes = R.drawable.ic_favorite,
-                section = SettingSection.About,
-            ),
-        ))
-
-        items.add(
-            submenuItem(SettingSection.Advanced, "advanced",
-                R.string.settings2_section_advanced,
-                subtitleRes = R.string.settings2_advanced_summary,
-                iconRes = SettingSection.Advanced.iconRes)
-        )
-
-        return items
+    private fun buildSectionItems(section: SettingSection): List<SettingItem> = when (section) {
+        SettingSection.Account -> buildAccountItems()
+        SettingSection.Library -> buildLibraryItems()
+        SettingSection.Appearance -> buildAppearanceItems()
+        SettingSection.Sound -> buildSoundItems()
+        SettingSection.Player -> buildPlayerItems()
+        SettingSection.DataCache -> buildDataCacheItems()
+        SettingSection.Transcoding -> buildTranscodingItems()
+        SettingSection.Integrations -> buildIntegrationsItems()
+        SettingSection.About -> buildAboutItems()
+        SettingSection.Advanced -> buildAdvancedItems()
     }
+
+    private fun buildSettingItems(): List<SettingItem> {
+        activeSubmenu?.let { submenu ->
+            return when (submenu) {
+                SUBMENU_ANDROID_AUTO -> buildAndroidAutoItems()
+                else -> emptyList()
+            }
+        }
+        return currentSection?.let(::buildSectionItems) ?: buildRootItems()
+    }
+
+    private fun buildPlayerItems(): List<SettingItem> = listOf(
+        switchItem(SettingSection.Player, "continuous_play",
+            R.string.settings_continuous_play_title,
+            subtitleRes = R.string.settings_continuous_play_summary,
+            default = true,
+            iconRes = R.drawable.ic_play),
+        choiceItem(SettingSection.Player, "player_skin",
+            R.string.settings_player_design,
+            choices(R.array.player_skin_titles, R.array.player_skin_values),
+            default = "classic",
+            iconRes = R.drawable.ic_home),
+        switchItem(SettingSection.Player, "homemusic_smart_shuffle_in_modes",
+            R.string.homemusic_settings_smart_shuffle,
+            subtitleRes = R.string.homemusic_settings_smart_shuffle_summary,
+            default = true),
+        switchItem(SettingSection.Player, "allow_playlist_duplicates",
+            R.string.settings_allow_playlist_duplicates,
+            subtitleRes = R.string.settings_allow_playlist_duplicates_summary),
+        choiceItem(SettingSection.Player, "home_sort_playlists",
+            R.string.settings_playlist_sort,
+            choices(R.array.playlist_sort_option_titles, R.array.playlist_sort_option_values),
+            default = "ORDER_BY_NAME"),
+    )
+
+    private fun buildDataCacheItems(): List<SettingItem> = listOf(
+        choiceItem(SettingSection.DataCache, "streaming_cache_size",
+            R.string.settings_streaming_cache_size,
+            choices(R.array.streaming_cache_size_titles, R.array.streaming_cache_size_values),
+            default = "256",
+            iconRes = R.drawable.ic_download),
+        choiceItem(SettingSection.DataCache, "image_cache_size",
+            R.string.settings_covers_cache,
+            choices(R.array.pref_cache_size_titles, R.array.pref_cache_size_values),
+            default = "500",
+            iconRes = R.drawable.ic_albums),
+        switchItem(SettingSection.DataCache, "wifi_only",
+            R.string.settings_wifi_only_title,
+            subtitleRes = R.string.settings_wifi_only_summary),
+        switchItem(SettingSection.DataCache, "download_wifi_only",
+            R.string.settings_download_wifi_only_title,
+            subtitleRes = R.string.settings_download_wifi_only_summary),
+        switchItem(SettingSection.DataCache, "data_saving_mode",
+            R.string.settings_data_saving_mode_title,
+            subtitleRes = R.string.settings_data_saving_mode_summary),
+        switchItem(SettingSection.DataCache, "sync_starred_tracks_for_offline_use",
+            R.string.settings_sync_starred_tracks_for_offline_use_title,
+            subtitleRes = R.string.settings_sync_starred_tracks_for_offline_use_summary),
+        switchItem(SettingSection.DataCache, "sync_starred_albums_for_offline_use",
+            R.string.settings_sync_starred_albums_for_offline_use_title,
+            subtitleRes = R.string.settings_sync_starred_albums_for_offline_use_summary),
+        switchItem(SettingSection.DataCache, "sync_starred_artists_for_offline_use",
+            R.string.settings_sync_starred_artists_for_offline_use_title,
+            subtitleRes = R.string.settings_sync_starred_artists_for_offline_use_summary),
+        choiceItem(SettingSection.DataCache, "song_preload_buffer",
+            R.string.settings_song_preload_buffer,
+            choices(R.array.song_preload_buffer_titles, R.array.song_preload_buffer_values),
+            default = "60",
+            subtitleRes = R.string.settings_song_preload_buffer_summary,
+            iconRes = R.drawable.ic_timer),
+        submenuItem(SettingSection.DataCache, "streaming_cache_storage",
+            R.string.settings_streaming_cache_storage_title),
+        submenuItem(SettingSection.DataCache, "download_storage",
+            R.string.settings_download_storage_title,
+            iconRes = R.drawable.ic_folder),
+        actionItem(SettingSection.DataCache, "delete_download_storage",
+            R.string.settings_delete_download_storage_title,
+            subtitleRes = R.string.settings_delete_download_storage_summary),
+        choiceItem(SettingSection.DataCache, "homemusic_offline_storage_limit",
+            R.string.homemusic_settings_offline_storage,
+            choices(R.array.homemusic_offline_storage_titles, R.array.homemusic_offline_storage_values),
+            default = "512",
+            iconRes = R.drawable.ic_file_download),
+        actionItem(SettingSection.DataCache, "homemusic_offline_clear",
+            R.string.homemusic_settings_offline_clear),
+    )
+
+    private fun buildTranscodingItems(): List<SettingItem> = listOf(
+        switchItem(SettingSection.Transcoding, "audio_transcode_priority",
+            R.string.settings_audio_transcode_priority_title,
+            subtitleRes = R.string.settings_audio_transcode_priority_summary,
+            iconRes = R.drawable.ic_transcode),
+        choiceItem(SettingSection.Transcoding, "audio_transcode_format_wifi",
+            R.string.settings_audio_transcode_format_wifi,
+            choices(R.array.audio_transcode_format_wifi_list_titles,
+                R.array.audio_transcode_format_wifi_list_values),
+            default = "raw",
+            iconRes = R.drawable.ic_server_transcode_priority),
+        choiceItem(SettingSection.Transcoding, "max_bitrate_wifi",
+            R.string.settings_max_bitrate_wifi,
+            choices(R.array.max_bitrate_wifi_list_titles, R.array.max_bitrate_wifi_list_values),
+            default = "0"),
+        choiceItem(SettingSection.Transcoding, "audio_transcode_format_mobile",
+            R.string.settings_audio_transcode_format_mobile,
+            choices(R.array.audio_transcode_format_mobile_list_titles,
+                R.array.audio_transcode_format_mobile_list_values),
+            default = "raw"),
+        choiceItem(SettingSection.Transcoding, "max_bitrate_mobile",
+            R.string.settings_max_bitrate_mobile,
+            choices(R.array.max_bitrate_mobile_list_titles, R.array.max_bitrate_mobile_list_values),
+            default = "0"),
+        switchItem(SettingSection.Transcoding, "audio_transcode_download",
+            R.string.settings_audio_transcode_download_title,
+            subtitleRes = R.string.settings_audio_transcode_download_summary),
+        switchItem(SettingSection.Transcoding, "audio_transcode_download_priority",
+            R.string.settings_audio_transcode_download_priority_title,
+            subtitleRes = R.string.settings_audio_transcode_download_priority_summary),
+        choiceItem(SettingSection.Transcoding, "audio_transcode_format_download",
+            R.string.settings_audio_transcode_format_download,
+            choices(R.array.audio_transcode_format_download_list_titles,
+                R.array.audio_transcode_format_download_list_values),
+            default = "raw"),
+        choiceItem(SettingSection.Transcoding, "max_bitrate_download",
+            R.string.settings_max_bitrate_download,
+            choices(R.array.max_bitrate_download_list_titles, R.array.max_bitrate_download_list_values),
+            default = "0"),
+    )
+
+    private fun buildIntegrationsItems(): List<SettingItem> = listOf(
+        actionItem(SettingSection.Integrations, "lan_playback",
+            R.string.lan_title,
+            iconRes = R.drawable.ic_lan_remote),
+        submenuItem(SettingSection.Integrations, "settings_androidauto_category_key",
+            R.string.settings_androidauto,
+            iconRes = R.drawable.ic_home_land),
+    )
+
+    private fun buildAboutItems(): List<SettingItem> = listOf(
+        SettingItem.InfoItem(
+            key = "version",
+            title = getString(R.string.settings_version_title),
+            subtitle = getString(
+                R.string.settings2_version_summary,
+                BuildConfig.VERSION_NAME,
+                BuildConfig.VERSION_CODE,
+            ),
+            iconRes = R.drawable.ic_info_stream,
+            section = SettingSection.About,
+        ),
+        actionItem(SettingSection.About, "homemusic_check_update",
+            R.string.homemusic_settings_check_update,
+            iconRes = R.drawable.ic_refresh),
+        linkItem(R.string.settings2_source_tempus_url,
+            R.string.settings2_source_tempus_title,
+            R.string.settings2_source_tempus_summary,
+            R.drawable.ic_link),
+        linkItem(R.string.settings2_source_homemusic_url,
+            R.string.settings2_source_homemusic_title,
+            R.string.settings2_source_homemusic_summary,
+            R.drawable.ic_link),
+        linkItem(R.string.settings2_source_homemusic_alt_url,
+            R.string.settings2_source_homemusic_alt_title,
+            R.string.settings2_source_homemusic_alt_summary,
+            R.drawable.ic_link),
+        linkItem(R.string.settings_support_discussion_link,
+            R.string.settings_support_title,
+            R.string.settings_support_summary,
+            R.drawable.ic_link),
+        linkItem(R.string.undraw_url,
+            R.string.undraw_page,
+            R.string.undraw_thanks,
+            R.drawable.ic_link),
+        SettingItem.InfoItem(
+            key = "about_gratitude",
+            title = getString(R.string.settings2_about_gratitude),
+            iconRes = R.drawable.ic_favorite,
+            section = SettingSection.About,
+        ),
+    )
 
     private companion object {
         const val STATE_SEARCH = "settings2_search"
+        const val STATE_SECTION = "settings2_section"
         const val STATE_SUBMENU = "settings2_submenu"
-        const val SUBMENU_ADVANCED = "advanced"
         const val SUBMENU_ANDROID_AUTO = "settings_androidauto_category_key"
 
         // Keys hidden in the homemusic flavor only; the Hub block has its own logout and the player

@@ -1,5 +1,6 @@
 package com.eddyizm.tempus.homemusic
 
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
@@ -12,6 +13,8 @@ import androidx.fragment.app.Fragment
 import androidx.navigation.fragment.findNavController
 import com.eddyizm.tempus.R
 import com.eddyizm.tempus.databinding.FragmentSyncCenterBinding
+import com.eddyizm.tempus.ui.activity.MainActivity
+import com.eddyizm.tempus.util.Preferences
 import com.google.android.material.color.MaterialColors
 
 /**
@@ -25,12 +28,20 @@ class SyncCenterFragment : Fragment() {
     private val handler = Handler(Looper.getMainLooper())
     private var generation = 0
     private var sending = false
+    private var activityRef: MainActivity? = null
+    private var isLandscape = false
 
     private val tick = object : Runnable {
         override fun run() {
             refresh()
             handler.postDelayed(this, REFRESH_MS)
         }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        activityRef = activity as? MainActivity
+        isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
@@ -42,6 +53,28 @@ class SyncCenterFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         bind.toolbar.setNavigationOnClickListener { findNavController().navigateUp() }
         bind.syncSendNow.setOnClickListener { sendNow() }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        activityRef?.let { activity ->
+            activity.setBottomNavigationBarVisibility(false)
+            activity.setBottomSheetVisibility(false)
+            activity.setNavigationDrawerLock(true)
+            activity.setSystemBarsVisibility(!isLandscape)
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        activityRef?.let { activity ->
+            activity.setBottomSheetVisibility(true)
+            if (isLandscape) {
+                activity.setNavigationDrawerLock(false)
+            } else if (Preferences.getEnableDrawerOnPortrait()) {
+                activity.setNavigationDrawerLock(false)
+            }
+        }
     }
 
     override fun onResume() {
