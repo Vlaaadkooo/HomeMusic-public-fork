@@ -137,6 +137,7 @@ public class BottomSheetHelper {
                 float condensedSlideOffset = Math.max(0.0f, Math.min(0.2f, slideOffset - 0.2f)) / 0.2f;
                 playerHeader.setAlpha(1 - condensedSlideOffset);
                 playerHeader.setVisibility(condensedSlideOffset > 0.99 ? View.GONE : View.VISIBLE);
+                playerBottomSheetFragment.setHeaderBackdropAlpha(1 - condensedSlideOffset);
             }
         }
     }

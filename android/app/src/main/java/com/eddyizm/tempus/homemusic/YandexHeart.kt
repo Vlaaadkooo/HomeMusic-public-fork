@@ -4,15 +4,18 @@ package com.eddyizm.tempus.homemusic
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.util.StateSet
+import android.util.TypedValue
 import android.view.View
 import android.widget.CompoundButton
 import android.widget.ImageView
 import androidx.appcompat.content.res.AppCompatResources
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.DrawableCompat
 import com.eddyizm.tempus.R
 
@@ -133,3 +136,31 @@ fun yandexMiniHeartOutlineColor(context: Context): Int =
 
 fun yandexMiniHeartOutlineColor(night: Boolean): Int =
     if (night) HEART_OUTLINE_LIGHT else HEART_OUTLINE_DARK
+
+/**
+ * Solid app backdrop behind the Yandex mini-player pill. It follows the active theme:
+ * AMOLED overrides the surface/background attrs to #000000, normal dark/light use their surface.
+ * Never uses the player's cover-derived accent, so the pill margins show the app background.
+ */
+fun yandexMiniBackdropColor(context: Context): Int {
+    val value = TypedValue()
+    fun resolve(attr: Int): Int {
+        if (!context.theme.resolveAttribute(attr, value, true)) return 0
+        val color = if (value.resourceId != 0) {
+            ContextCompat.getColor(context, value.resourceId)
+        } else {
+            value.data
+        }
+        return if (Color.alpha(color) != 0) color else 0
+    }
+    val surface = resolve(com.google.android.material.R.attr.colorSurface)
+    val background = resolve(android.R.attr.colorBackground)
+    return yandexMiniBackdropColor(surface, background, isNightMode(context))
+}
+
+/** Pure resolution shared with JVM tests: an opaque surface/background wins, else black/white by mode. */
+fun yandexMiniBackdropColor(surface: Int, background: Int, night: Boolean): Int {
+    if (((surface ushr 24) and 0xFF) != 0) return surface or 0xFF000000.toInt()
+    if (((background ushr 24) and 0xFF) != 0) return background or 0xFF000000.toInt()
+    return if (night) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+}

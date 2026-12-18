@@ -49,4 +49,22 @@ class YandexMiniPlayerStyleTest {
         assertEquals(HEART_OUTLINE_DARK, yandexMiniHeartOutlineColor(false))
         assertEquals(HEART_OUTLINE_LIGHT, yandexMiniHeartOutlineColor(true))
     }
+
+    @Test
+    fun miniPlayerBackdropFollowsLightDarkAndAmoledSurface() {
+        assertEquals(0xFFFFFBFE.toInt(), yandexMiniBackdropColor(0xFFFFFBFE.toInt(), 0xFFFFFBFE.toInt(), false))
+        assertEquals(0xFF1C1B1F.toInt(), yandexMiniBackdropColor(0xFF1C1B1F.toInt(), 0xFF1C1B1F.toInt(), true))
+        assertEquals(0xFF000000.toInt(), yandexMiniBackdropColor(0xFF000000.toInt(), 0xFF000000.toInt(), true))
+    }
+
+    @Test
+    fun miniPlayerBackdropPrefersOpaqueSurfaceThenBackgroundThenModeFallback() {
+        // A transparent surface falls through to the background color.
+        assertEquals(0xFF1C1B1F.toInt(), yandexMiniBackdropColor(0x00000000, 0xFF1C1B1F.toInt(), false))
+        // Both transparent: light falls back to white, night to black.
+        assertEquals(0xFFFFFFFF.toInt(), yandexMiniBackdropColor(0x00000000, 0x00000000, false))
+        assertEquals(0xFF000000.toInt(), yandexMiniBackdropColor(0x00000000, 0x00000000, true))
+        // The result is always fully opaque.
+        assertEquals(0xFF123456.toInt(), yandexMiniBackdropColor(0x80123456.toInt(), 0x00000000, false))
+    }
 }

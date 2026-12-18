@@ -489,6 +489,8 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
             }
             HubWave.bindSheetRow(yandexWaveBanner, song, this::dismissBottomSheet, fromPlayer);
             if (yandexWaveBanner.getVisibility() == View.VISIBLE) {
+                View duplicateRow = view.findViewById(R.id.homemusic_wave_text_view);
+                if (duplicateRow != null) duplicateRow.setVisibility(View.GONE);
                 loadYandexBannerBackground();
             }
         }
@@ -551,6 +553,14 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
         View options = root.findViewById(R.id.option_linear_layout);
         if (options != null) options.setBackgroundColor(Color.TRANSPARENT);
 
+        clearYandexBackground(root.findViewById(R.id.song_title_text_view));
+        clearYandexBackground(root.findViewById(R.id.song_artist_text_view));
+        clearYandexBackground(root.findViewById(R.id.yandex_sheet_wave_banner_text_container));
+        clearYandexBackground(root.findViewById(R.id.yandex_sheet_wave_banner_title));
+        clearYandexBackground(root.findViewById(R.id.yandex_sheet_wave_banner_track));
+        clearYandexBackground(root.findViewById(R.id.yandex_sheet_quick_favorite_label));
+        clearYandexBackground(root.findViewById(R.id.yandex_sheet_quick_download_label));
+
         View dragHandle = root.findViewById(R.id.yandex_sheet_drag_handle);
         if (dragHandle != null) {
             GradientDrawable handle = new GradientDrawable();
@@ -567,6 +577,10 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
             coverShape.setCornerRadius(12f * density);
             cover.setBackground(coverShape);
         }
+    }
+
+    private void clearYandexBackground(@Nullable View view) {
+        if (view != null) view.setBackgroundColor(Color.TRANSPARENT);
     }
 
     private GradientDrawable yandexCircleDrawable(int color) {
@@ -608,8 +622,6 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
 
     private void loadYandexBannerBackground() {
         if (!yandexSkin || yandexWaveBanner == null || song == null) return;
-        String coverId = song.getCoverArtId();
-        if (coverId == null || coverId.isEmpty()) return;
         clearYandexBannerTarget();
         if (yandexWaveBannerImage != null) {
             yandexWaveBannerImage.setImageDrawable(null);
@@ -618,6 +630,8 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
             }
         }
         if (yandexWaveBannerScrim != null) yandexWaveBannerScrim.setVisibility(View.GONE);
+        String coverId = song.getCoverArtId();
+        if (coverId == null || coverId.isEmpty()) return;
 
         CustomTarget<Bitmap> target = new CustomTarget<Bitmap>() {
             @Override
@@ -692,10 +706,13 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
         boolean downloaded;
         if (Preferences.getDownloadDirectoryUri() == null) {
             downloaded = DownloadUtil.getDownloadTracker(requireContext()).isDownloaded(song.getId());
-            downloadButton.setVisibility(downloaded ? View.GONE : View.VISIBLE);
-            removeButton.setVisibility(downloaded ? View.VISIBLE : View.GONE);
         } else {
             downloaded = ExternalAudioReader.getUri(song) != null;
+        }
+        if (yandexSkin) {
+            downloadButton.setVisibility(View.GONE);
+            removeButton.setVisibility(View.GONE);
+        } else {
             downloadButton.setVisibility(downloaded ? View.GONE : View.VISIBLE);
             removeButton.setVisibility(downloaded ? View.VISIBLE : View.GONE);
         }
@@ -755,6 +772,10 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
 
     private void syncAssetLinkGroupVisibility() {
         if (assetLinkChipGroup == null) return;
+        if (yandexSkin) {
+            assetLinkChipGroup.setVisibility(View.GONE);
+            return;
+        }
         boolean hasVisible = false;
         for (int i = 0; i < assetLinkChipGroup.getChildCount(); i++) {
             View child = assetLinkChipGroup.getChildAt(i);

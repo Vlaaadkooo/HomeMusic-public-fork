@@ -20,6 +20,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.core.content.res.ResourcesCompat;
+import androidx.core.graphics.ColorUtils;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -83,6 +84,7 @@ public class PlayerBottomSheetFragment extends Fragment {
     private FragmentPlayerBottomSheetBinding bind;
     private PlayerHeaderBottomSheetBinding headerBinding;
     private CompoundButton yandexHeartButton;
+    private int yandexBackdropColor;
 
     private PlayerBottomSheetViewModel playerBottomSheetViewModel;
     private ListenableFuture<MediaBrowser> mediaBrowserListenableFuture;
@@ -116,6 +118,7 @@ public class PlayerBottomSheetFragment extends Fragment {
             if (activity.isBottomSheetExpanded()) {
                 headerBinding.getRoot().setAlpha(0f);
                 headerBinding.getRoot().setVisibility(View.GONE);
+                setHeaderBackdropAlpha(0f);
             }
         }
 
@@ -150,6 +153,7 @@ public class PlayerBottomSheetFragment extends Fragment {
         remoteCover = null;
         remoteMediaSignature = null;
         yandexHeartButton = null;
+        yandexBackdropColor = 0;
         headerBinding = null;
         bind = null;
     }
@@ -172,6 +176,8 @@ public class PlayerBottomSheetFragment extends Fragment {
         int background = YandexHeart.yandexMiniBackgroundColor(night);
         int titleColor = YandexHeart.yandexMiniTitleColor(night);
         int artistColor = YandexHeart.yandexMiniArtistColor(night);
+        yandexBackdropColor = YandexHeart.yandexMiniBackdropColor(context);
+        bind.playerHeaderContainer.setBackgroundColor(yandexBackdropColor);
 
         GradientDrawable pill = new GradientDrawable();
         pill.setShape(GradientDrawable.RECTANGLE);
@@ -254,6 +260,14 @@ public class PlayerBottomSheetFragment extends Fragment {
             yandexHeartButton = (CompoundButton) heart;
             YandexHeart.applyYandexHeartToggle(yandexHeartButton, background);
         }
+    }
+
+    /** Fades the solid app backdrop with the mini-player header so the expanded player stays full-bleed. */
+    public void setHeaderBackdropAlpha(float alpha) {
+        if (!yandexSkin || bind == null) return;
+        float clamped = Math.max(0f, Math.min(1f, alpha));
+        bind.playerHeaderContainer.setBackgroundColor(
+                ColorUtils.setAlphaComponent(yandexBackdropColor, Math.round(clamped * 255f)));
     }
 
     private void applyYandexStartMargin(View view, int px) {
