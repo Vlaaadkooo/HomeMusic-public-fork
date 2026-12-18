@@ -609,6 +609,7 @@
     <string name="settings_title_general">Общие</string>
     <string name="settings_title_misc">Разное</string>
     <string name="settings_title_players">Плееры</string>
+    <string name="settings_player_design">Дизайн музыкального плеера</string>
     <string name="settings_title_playlist">Плейлист</string>
     <string name="settings_title_rating">Рейтинг</string>
     <string name="settings_title_loudness">Коррекция громкости</string>

@@ -371,6 +371,15 @@
             app:summary="@string/settings_summary_skip_min_star_rating"
             app:title="@string/settings_title_skip_min_star_rating" />
 
+        <ListPreference
+            app:defaultValue="classic"
+            app:dialogTitle="@string/settings_player_design"
+            app:entries="@array/player_skin_titles"
+            app:entryValues="@array/player_skin_values"
+            app:key="player_skin"
+            app:title="@string/settings_player_design"
+            app:useSimpleSummaryProvider="true" />
+
     </com.eddyizm.tempus.util.ClickablePreferenceCategory>
 
     <com.eddyizm.tempus.util.ClickablePreferenceCategory

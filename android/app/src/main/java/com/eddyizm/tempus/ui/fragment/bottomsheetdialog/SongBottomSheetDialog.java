@@ -4,6 +4,10 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.LayoutInflater;
@@ -23,11 +27,15 @@ import androidx.media3.session.SessionToken;
 import androidx.navigation.fragment.NavHostFragment;
 
 import com.eddyizm.tempus.R;
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.request.target.CustomTarget;
+import com.bumptech.glide.request.transition.Transition;
 import com.eddyizm.tempus.glide.CustomGlideRequest;
 import com.eddyizm.tempus.homemusic.HomeSongSheet;
 import com.eddyizm.tempus.homemusic.HubDislikes;
 import com.eddyizm.tempus.homemusic.HubTracks;
 import com.eddyizm.tempus.homemusic.HubWave;
+import com.eddyizm.tempus.homemusic.PlayerSkinColors;
 import com.eddyizm.tempus.model.Download;
 import com.eddyizm.tempus.repository.PlaylistRepository;
 import com.eddyizm.tempus.service.MediaManager;
@@ -79,10 +87,23 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
     private ListenableFuture<MediaBrowser> mediaBrowserListenableFuture;
     private static final String TAG = "SongBottomSheetDialog";
 
+    private boolean yandexSkin;
+    private boolean yandexDownloaded;
+    private View yandexWaveBanner;
+    private ImageView yandexQuickFavoriteIcon;
+    private ImageView yandexQuickDownloadIcon;
+    private TextView yandexQuickDownloadLabel;
+    private CustomTarget<Bitmap> yandexBannerCoverTarget;
+
     @Nullable
     @Override
     public View onCreateView(LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
-        View view = inflater.inflate(R.layout.bottom_sheet_song_dialog, container, false);
+        yandexSkin = Preferences.PLAYER_SKIN_YANDEX.equals(Preferences.getPlayerSkin());
+        View view = inflater.inflate(
+                yandexSkin ? R.layout.bottom_sheet_song_dialog_yandex : R.layout.bottom_sheet_song_dialog,
+                container,
+                false
+        );
 
         Bundle args = getArguments();
         if (args == null || (song = args.getParcelable(Constants.TRACK_OBJECT)) == null) {
@@ -112,6 +133,9 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
     @Override
     public void onStart() {
         super.onStart();
+        if (yandexSkin) {
+            makeYandexBottomSheetTransparent();
+        }
         if (song != null) {
             initializeMediaBrowser();
         }
@@ -123,6 +147,12 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
             releaseMediaBrowser();
         }
         super.onStop();
+    }
+
+    @Override
+    public void onDestroyView() {
+        clearYandexBannerTarget();
+        super.onDestroyView();
     }
 
     private void init(View view) {
@@ -140,7 +170,17 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
         titleSong.setSelected(true);
 
         TextView artistSong = view.findViewById(R.id.song_artist_text_view);
-        artistSong.setText(songBottomSheetViewModel.getSong().getArtist());
+        String artistText = songBottomSheetViewModel.getSong().getArtist();
+        if (yandexSkin) {
+            Integer duration = songBottomSheetViewModel.getSong().getDuration();
+            if (duration != null && duration > 0) {
+                String durationText = MusicUtil.getReadableDurationString(duration, false);
+                artistText = artistText != null && !artistText.isEmpty()
+                        ? artistText + " • " + durationText
+                        : durationText;
+            }
+        }
+        artistSong.setText(artistText);
 
         initAssetLinkChips(view);
         bindAssetLinkView(coverSong, currentSongLink);
@@ -377,6 +417,107 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
         share.setVisibility(Preferences.isSharingEnabled() ? View.VISIBLE : View.GONE);
 
         HubTracks.adaptSheet(view, song, this::dismissBottomSheet);
+        if (yandexSkin) {
+            initYandexSheet(view, favoriteToggle);
+        }
+    }
+
+    private void makeYandexBottomSheetTransparent() {
+        if (!(getDialog() instanceof com.google.android.material.bottomsheet.BottomSheetDialog)) return;
+        View sheet = getDialog().findViewById(com.google.android.material.R.id.design_bottom_sheet);
+        if (sheet != null) sheet.setBackgroundColor(Color.TRANSPARENT);
+    }
+
+    private void initYandexSheet(View view, ToggleButton favoriteToggle) {
+        yandexWaveBanner = view.findViewById(R.id.yandex_sheet_wave_banner);
+        if (yandexWaveBanner != null) {
+            TextView trackLine = view.findViewById(R.id.yandex_sheet_wave_banner_track);
+            if (trackLine != null) {
+                String title = song.getTitle() != null ? song.getTitle() : "";
+                trackLine.setText(getString(R.string.homemusic_player_wave_banner_track, title));
+            }
+            HubWave.bindSheetRow(yandexWaveBanner, song, this::dismissBottomSheet, fromPlayer);
+            loadYandexBannerBackground();
+        }
+
+        View quickFavorite = view.findViewById(R.id.yandex_sheet_quick_favorite);
+        yandexQuickFavoriteIcon = view.findViewById(R.id.yandex_sheet_quick_favorite_icon);
+        if (quickFavorite != null) {
+            quickFavorite.setOnClickListener(v -> favoriteToggle.performClick());
+        }
+        if (yandexQuickFavoriteIcon != null) {
+            yandexQuickFavoriteIcon.setImageResource(favoriteToggle.isChecked()
+                    ? R.drawable.ic_yandex_heart_active
+                    : R.drawable.ic_yandex_heart_inactive);
+            favoriteToggle.setOnCheckedChangeListener((buttonView, isChecked) ->
+                    yandexQuickFavoriteIcon.setImageResource(isChecked
+                            ? R.drawable.ic_yandex_heart_active
+                            : R.drawable.ic_yandex_heart_inactive));
+        }
+
+        View quickDownload = view.findViewById(R.id.yandex_sheet_quick_download);
+        yandexQuickDownloadIcon = view.findViewById(R.id.yandex_sheet_quick_download_icon);
+        yandexQuickDownloadLabel = view.findViewById(R.id.yandex_sheet_quick_download_label);
+        if (quickDownload != null) {
+            quickDownload.setOnClickListener(v -> {
+                if (yandexDownloaded) {
+                    removeButton.performClick();
+                } else {
+                    downloadButton.performClick();
+                }
+            });
+        }
+        updateYandexQuickDownload();
+    }
+
+    private void loadYandexBannerBackground() {
+        if (!yandexSkin || yandexWaveBanner == null || song == null) return;
+        String coverId = song.getCoverArtId();
+        if (coverId == null || coverId.isEmpty()) return;
+        clearYandexBannerTarget();
+        CustomTarget<Bitmap> target = new CustomTarget<Bitmap>() {
+            @Override
+            public void onResourceReady(@NonNull Bitmap resource, @Nullable Transition<? super Bitmap> transition) {
+                if (yandexWaveBanner == null) return;
+                int base = PlayerSkinColors.coverColorToBackground(resource);
+                int dark = Color.rgb(
+                        (int) (Color.red(base) * 0.55f),
+                        (int) (Color.green(base) * 0.55f),
+                        (int) (Color.blue(base) * 0.55f)
+                );
+                GradientDrawable gradient = new GradientDrawable(
+                        GradientDrawable.Orientation.LEFT_RIGHT,
+                        new int[]{base, dark}
+                );
+                gradient.setCornerRadius(16f * getResources().getDisplayMetrics().density);
+                yandexWaveBanner.setBackground(gradient);
+                yandexWaveBanner.setClipToOutline(true);
+            }
+
+            @Override
+            public void onLoadCleared(@Nullable Drawable placeholder) {
+            }
+        };
+        yandexBannerCoverTarget = target;
+        CustomGlideRequest.loadCoverBitmap(requireContext().getApplicationContext(), coverId, target);
+    }
+
+    private void clearYandexBannerTarget() {
+        if (yandexBannerCoverTarget == null) return;
+        if (getContext() != null) {
+            Glide.with(getContext().getApplicationContext()).clear(yandexBannerCoverTarget);
+        }
+        yandexBannerCoverTarget = null;
+    }
+
+    private void updateYandexQuickDownload() {
+        if (!yandexSkin || yandexQuickDownloadIcon == null) return;
+        yandexQuickDownloadIcon.setImageResource(
+                yandexDownloaded ? R.drawable.ic_delete : R.drawable.ic_download);
+        if (yandexQuickDownloadLabel != null) {
+            yandexQuickDownloadLabel.setText(
+                    yandexDownloaded ? R.string.song_bottom_sheet_remove : R.string.song_bottom_sheet_download);
+        }
     }
 
     @Override
@@ -403,15 +544,18 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
             return;
         }
 
+        boolean downloaded;
         if (Preferences.getDownloadDirectoryUri() == null) {
-            boolean downloaded = DownloadUtil.getDownloadTracker(requireContext()).isDownloaded(song.getId());
+            downloaded = DownloadUtil.getDownloadTracker(requireContext()).isDownloaded(song.getId());
             downloadButton.setVisibility(downloaded ? View.GONE : View.VISIBLE);
             removeButton.setVisibility(downloaded ? View.VISIBLE : View.GONE);
         } else {
-            boolean hasLocal = ExternalAudioReader.getUri(song) != null;
-            downloadButton.setVisibility(hasLocal ? View.GONE : View.VISIBLE);
-            removeButton.setVisibility(hasLocal ? View.VISIBLE : View.GONE);
+            downloaded = ExternalAudioReader.getUri(song) != null;
+            downloadButton.setVisibility(downloaded ? View.GONE : View.VISIBLE);
+            removeButton.setVisibility(downloaded ? View.VISIBLE : View.GONE);
         }
+        yandexDownloaded = downloaded;
+        updateYandexQuickDownload();
     }
 
     private void initAssetLinkChips(View root) {

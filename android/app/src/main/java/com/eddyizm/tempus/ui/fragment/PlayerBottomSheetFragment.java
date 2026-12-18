@@ -4,6 +4,7 @@ import android.content.ComponentName;
 import android.os.Bundle;
 import android.os.Handler;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -48,6 +49,9 @@ import java.util.stream.IntStream;
 
 @OptIn(markerClass = UnstableApi.class)
 public class PlayerBottomSheetFragment extends Fragment {
+    private static final String TAG = "PlayerBottomSheetFragment";
+
+    private boolean yandexSkin;
     private boolean remoteVisible = false;
     private String remoteCover = null;
     private String remoteMediaSignature = null;
@@ -64,6 +68,7 @@ public class PlayerBottomSheetFragment extends Fragment {
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
         bind = FragmentPlayerBottomSheetBinding.inflate(inflater, container, false);
         View view = bind.getRoot();
+        applySkin(Preferences.PLAYER_SKIN_YANDEX.equals(Preferences.getPlayerSkin()));
 
         playerBottomSheetViewModel = new ViewModelProvider(requireActivity()).get(PlayerBottomSheetViewModel.class);
 
@@ -111,6 +116,11 @@ public class PlayerBottomSheetFragment extends Fragment {
         remoteCover = null;
         remoteMediaSignature = null;
         bind = null;
+    }
+
+    private void applySkin(boolean yandex) {
+        yandexSkin = yandex;
+        Log.d(TAG, "Player skin: " + (yandex ? Preferences.PLAYER_SKIN_YANDEX : Preferences.PLAYER_SKIN_CLASSIC));
     }
 
     private void customizeBottomSheetBackground() {

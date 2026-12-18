@@ -14,6 +14,9 @@ import com.google.gson.reflect.TypeToken
 
 object Preferences {
     const val THEME = "theme"
+    const val PLAYER_SKIN = "player_skin"
+    const val PLAYER_SKIN_CLASSIC = "classic"
+    const val PLAYER_SKIN_YANDEX = "yandex"
     private const val DARK_THEME_BLACK = "dark_theme_black"
     private const val COLOR_ACCENT = "color_accent"
     private const val DYNAMIC_COLOR_ACCENT = "dynamic_color_accent"
@@ -1319,6 +1322,16 @@ object Preferences {
     @JvmStatic
     fun setTheme(theme: String) {
         App.getInstance().preferences.edit().putString(THEME, theme).apply()
+    }
+
+    @JvmStatic
+    fun getPlayerSkin(): String {
+        return App.getInstance().preferences.getString(PLAYER_SKIN, PLAYER_SKIN_CLASSIC) ?: PLAYER_SKIN_CLASSIC
+    }
+
+    @JvmStatic
+    fun setPlayerSkin(skin: String?) {
+        App.getInstance().preferences.edit().putString(PLAYER_SKIN, skin ?: PLAYER_SKIN_CLASSIC).apply()
     }
 
     @JvmStatic

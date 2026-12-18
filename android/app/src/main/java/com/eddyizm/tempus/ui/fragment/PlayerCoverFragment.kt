@@ -71,6 +71,9 @@ class PlayerCoverFragment : Fragment() {
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val binding = InnerFragmentPlayerCoverBinding.inflate(inflater, container, false)
         bind = binding
+        if (Preferences.PLAYER_SKIN_YANDEX == Preferences.getPlayerSkin()) {
+            binding.root.setPadding(0, 0, 0, 0)
+        }
 
         playerBottomSheetViewModel = ViewModelProvider(requireActivity())[PlayerBottomSheetViewModel::class.java]
 

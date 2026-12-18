@@ -1,0 +1,324 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_yandex_sheet"
+    android:orientation="vertical">
+
+    <View
+        android:id="@+id/yandex_sheet_drag_handle"
+        android:layout_width="32dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/bg_yandex_drag_handle" />
+
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="20dp"
+        android:layout_marginTop="12dp"
+        android:layout_marginEnd="20dp">
+
+        <ImageView
+            android:id="@+id/song_cover_image_view"
+            android:layout_width="72dp"
+            android:layout_height="72dp"
+            android:background="@drawable/bg_yandex_cover_12dp"
+            android:clipToOutline="true"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <ToggleButton
+            android:id="@+id/button_favorite"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:background="@drawable/button_favorite_yandex_selector"
+            android:checked="false"
+            android:foreground="?android:attr/selectableItemBackgroundBorderless"
+            android:gravity="center"
+            android:text=""
+            android:textOff=""
+            android:textOn=""
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+
+        <TextView
+            android:id="@+id/song_title_text_view"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="14dp"
+            android:layout_marginEnd="12dp"
+            android:ellipsize="end"
+            android:fontFamily="@font/inter"
+            android:singleLine="true"
+            android:text="@string/label_placeholder"
+            android:textColor="#111111"
+            android:textFontWeight="700"
+            android:textSize="18sp"
+            app:layout_constraintEnd_toStartOf="@id/button_favorite"
+            app:layout_constraintStart_toEndOf="@id/song_cover_image_view"
+            app:layout_constraintTop_toTopOf="@id/song_cover_image_view" />
+
+        <TextView
+            android:id="@+id/song_artist_text_view"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="14dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginEnd="12dp"
+            android:ellipsize="end"
+            android:fontFamily="@font/inter"
+            android:singleLine="true"
+            android:text="@string/label_placeholder"
+            android:textColor="#6E6E6E"
+            android:textSize="13sp"
+            app:layout_constraintEnd_toStartOf="@id/button_favorite"
+            app:layout_constraintStart_toEndOf="@id/song_cover_image_view"
+            app:layout_constraintTop_toBottomOf="@id/song_title_text_view" />
+
+    </androidx.constraintlayout.widget.ConstraintLayout>
+
+    <include
+        android:id="@+id/song_asset_link_row"
+        layout="@layout/view_asset_link_row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="20dp"
+        android:paddingEnd="20dp" />
+
+    <FrameLayout
+        android:id="@+id/yandex_sheet_wave_banner"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:layout_marginStart="20dp"
+        android:layout_marginTop="12dp"
+        android:layout_marginEnd="20dp"
+        android:background="@drawable/bg_yandex_sheet_wave_banner"
+        android:clickable="true"
+        android:clipToOutline="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp">
+
+            <TextView
+                android:id="@+id/yandex_sheet_wave_banner_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="@font/inter"
+                android:singleLine="true"
+                android:text="@string/homemusic_player_wave_banner_title"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/yandex_sheet_wave_banner_track"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="@font/inter"
+                android:singleLine="true"
+                android:textColor="#FFFFFF"
+                android:textFontWeight="700"
+                android:textSize="15sp" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <LinearLayout
+        android:id="@+id/yandex_sheet_quick_actions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="20dp"
+        android:paddingEnd="20dp">
+
+        <LinearLayout
+            android:id="@+id/yandex_sheet_quick_favorite"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="20dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_horizontal"
+            android:orientation="vertical">
+
+            <ImageView
+                android:id="@+id/yandex_sheet_quick_favorite_icon"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:background="@drawable/bg_yandex_quick_circle"
+                android:contentDescription="@string/homemusic_player_like"
+                android:importantForAccessibility="no"
+                android:padding="16dp"
+                android:scaleType="fitCenter"
+                app:srcCompat="@drawable/ic_yandex_heart_inactive" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="@font/inter"
+                android:singleLine="true"
+                android:text="@string/homemusic_player_like"
+                android:textColor="#111111"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/yandex_sheet_quick_download"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_horizontal"
+            android:orientation="vertical">
+
+            <ImageView
+                android:id="@+id/yandex_sheet_quick_download_icon"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:background="@drawable/bg_yandex_quick_circle"
+                android:importantForAccessibility="no"
+                android:padding="16dp"
+                android:scaleType="fitCenter"
+                app:srcCompat="@drawable/ic_download"
+                app:tint="#111111" />
+
+            <TextView
+                android:id="@+id/yandex_sheet_quick_download_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="@font/inter"
+                android:singleLine="true"
+                android:text="@string/song_bottom_sheet_download"
+                android:textColor="#111111"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <LinearLayout
+            android:id="@+id/option_linear_layout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingTop="8dp"
+            android:paddingBottom="12dp">
+
+            <TextView
+                android:id="@+id/share_text_view"
+                style="@style/HomeMusicYandexSheetRow"
+                android:drawableStart="@drawable/ic_share"
+                android:text="@string/song_bottom_sheet_share"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/add_to_playlist_text_view"
+                style="@style/HomeMusicYandexSheetRow"
+                android:drawableStart="@drawable/ic_playlist_add"
+                android:text="@string/song_bottom_sheet_add_to_playlist" />
+
+            <TextView
+                android:id="@+id/remove_from_playlist_text_view"
+                style="@style/HomeMusicYandexSheetRow"
+                android:drawableStart="@drawable/ic_playlist_remove"
+                android:text="@string/song_bottom_sheet_remove_from_playlist"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/homemusic_remove_from_liked_text_view"
+                style="@style/HomeMusicYandexSheetRow"
+                android:drawableStart="@drawable/ic_delete"
+                android:text="@string/homemusic_liked_remove"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/homemusic_wave_artist_text_view"
+                style="@style/HomeMusicYandexSheetRow"
+                android:drawableStart="@drawable/ic_homemusic_wave"
+                android:text="@string/homemusic_wave_by_artist"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/play_radio_text_view"
+                style="@style/HomeMusicYandexSheetRow"
+                android:drawableStart="@drawable/ic_instantmix_on"
+                android:text="@string/song_bottom_sheet_instant_mix" />
+
+            <TextView
+                android:id="@+id/homemusic_wave_text_view"
+                style="@style/HomeMusicYandexSheetRow"
+                android:drawableStart="@drawable/ic_homemusic_wave"
+                android:text="@string/homemusic_wave_by_track"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/play_next_text_view"
+                style="@style/HomeMusicYandexSheetRow"
+                android:drawableStart="@drawable/ic_skip_next"
+                android:text="@string/song_bottom_sheet_play_next" />
+
+            <TextView
+                android:id="@+id/add_to_queue_text_view"
+                style="@style/HomeMusicYandexSheetRow"
+                android:drawableStart="@drawable/ic_queue"
+                android:text="@string/song_bottom_sheet_add_to_queue" />
+
+            <TextView
+                android:id="@+id/rate_text_view"
+                style="@style/HomeMusicYandexSheetRow"
+                android:drawableStart="@drawable/ic_star_outlined"
+                android:text="@string/song_bottom_sheet_rate" />
+
+            <TextView
+                android:id="@+id/download_text_view"
+                style="@style/HomeMusicYandexSheetRow"
+                android:drawableStart="@drawable/ic_download"
+                android:text="@string/song_bottom_sheet_download" />
+
+            <TextView
+                android:id="@+id/remove_text_view"
+                style="@style/HomeMusicYandexSheetRow"
+                android:drawableStart="@drawable/ic_delete"
+                android:text="@string/song_bottom_sheet_remove"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/homemusic_dislike_text_view"
+                style="@style/HomeMusicYandexSheetRow"
+                android:drawableStart="@drawable/ic_homemusic_dislike"
+                android:text="@string/homemusic_dislike"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/go_to_album_text_view"
+                style="@style/HomeMusicYandexSheetRow"
+                android:drawableStart="@drawable/ic_albums"
+                android:text="@string/song_bottom_sheet_go_to_album" />
+
+            <TextView
+                android:id="@+id/go_to_artist_text_view"
+                style="@style/HomeMusicYandexSheetRow"
+                android:drawableStart="@drawable/ic_artists"
+                android:text="@string/song_bottom_sheet_go_to_artist" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

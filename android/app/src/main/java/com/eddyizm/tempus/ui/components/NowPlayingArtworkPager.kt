@@ -123,7 +123,9 @@ fun NowPlayingArtworkPager(
         }
     }
 
-    val cornerRadius = if (Preferences.isCornerRoundingEnabled()) {
+    val cornerRadius = if (Preferences.PLAYER_SKIN_YANDEX == Preferences.getPlayerSkin()) {
+        16.dp
+    } else if (Preferences.isCornerRoundingEnabled()) {
         Preferences.getRoundedCornerSize().dp
     } else {
         0.dp

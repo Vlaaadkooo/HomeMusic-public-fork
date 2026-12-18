@@ -433,4 +433,13 @@
         <item>[dislikeID]</item>
     </string-array>
 
+    <string-array name="player_skin_titles">
+        <item>Classic</item>
+        <item>Я.Музыка</item>
+    </string-array>
+    <string-array name="player_skin_values" translatable="false">
+        <item>classic</item>
+        <item>yandex</item>
+    </string-array>
+
 </resources>

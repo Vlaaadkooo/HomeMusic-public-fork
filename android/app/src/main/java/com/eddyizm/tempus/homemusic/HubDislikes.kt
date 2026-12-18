@@ -177,6 +177,10 @@ object HubDislikes {
     /** The mark of an offline dislike survives a restart: the player reads it back from the marks file. */
     private fun showDisliked(button: ImageButton, disliked: Boolean) {
         button.isActivated = disliked
+        if (Preferences.PLAYER_SKIN_YANDEX == Preferences.getPlayerSkin()) {
+            button.imageTintList = ColorStateList.valueOf(if (disliked) 0xFFFFE200.toInt() else 0xB3FFFFFF.toInt())
+            return
+        }
         val attr = if (disliked) com.google.android.material.R.attr.colorPrimary
         else com.google.android.material.R.attr.colorOnSurface
         button.imageTintList = ColorStateList.valueOf(MaterialColors.getColor(button, attr))

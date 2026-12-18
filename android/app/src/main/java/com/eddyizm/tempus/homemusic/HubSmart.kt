@@ -67,6 +67,17 @@ object HubSmart {
         if (!title.isNullOrBlank()) titles[context] = title
     }
 
+    /** The list name known for [context] (or the active smart shuffle's list), null when unknown. */
+    @JvmStatic
+    fun titleFor(context: String?): String? {
+        context ?: return null
+        val active = session
+        if (active != null && (context == active.context || context == active.recContext)) {
+            return active.title?.takeIf { it.isNotBlank() } ?: titles[active.context]
+        }
+        return titles[context]
+    }
+
     // --- what the screens ask -------------------------------------------------------------------
 
     @JvmStatic

@@ -603,6 +603,7 @@
     <string name="settings_title_general">General</string>
     <string name="settings_title_misc">Miscellaneous</string>
     <string name="settings_title_players">Players</string>
+    <string name="settings_player_design">Player design</string>
     <string name="settings_title_playlist">Playlist</string>
     <string name="settings_title_rating">Rating</string>
     <string name="settings_title_loudness">Loudness correction</string>

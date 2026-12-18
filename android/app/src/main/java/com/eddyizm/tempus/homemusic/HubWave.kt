@@ -67,6 +67,7 @@ object HubWave {
      * [seed] — `{ref}`, `{nd_song_id}`, `{artist_ref}`, `{nd_artist_id}` or null for the user's own. The Hub
      * failed: [fallback] when given, else a toast. [origin] — where it was started from ([WaveOrigin]).
      */
+    @JvmStatic
     fun start(activity: MainActivity, seed: Map<String, String>?, fallback: Runnable? = null, origin: String? = null) {
         Toast.makeText(activity, R.string.homemusic_wave_starting, Toast.LENGTH_SHORT).show()
         HomeMusic.io.execute {
@@ -95,9 +96,18 @@ object HubWave {
     }
 
     /** «Волна по треку» for a queue entry: a catalog track by its ref, a library song by its id. */
+    @JvmStatic
     fun seedOf(song: Child): Map<String, String>? = WaveSeeds.track(song.id)
 
     fun artistSeedOf(song: Child): Map<String, String>? = WaveSeeds.artist(song.id, song.artistId)
+
+    /** The active wave's title when [mediaId] is one of its tracks, null otherwise. */
+    @JvmStatic
+    fun titleFor(mediaId: String?): String? {
+        val wave = session ?: return null
+        if (!wave.isWave(mediaId)) return null
+        return wave.title?.takeIf { it.isNotBlank() }
+    }
 
     @JvmStatic
     fun startArtistExact(activity: MainActivity, id: String, origin: String) {
