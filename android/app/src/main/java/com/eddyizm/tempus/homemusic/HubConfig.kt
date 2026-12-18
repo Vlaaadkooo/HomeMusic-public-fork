@@ -22,6 +22,7 @@ object HubConfig {
     const val PREF_OFFLINE = "homemusic_offline_mode"
     const val PREF_MIX_REFRESH = "homemusic_mix_refresh"
     const val PREF_MIX_CLEAR = "homemusic_mix_clear"
+    const val PREF_DISLIKES = "homemusic_dislikes"
     const val PREF_OFFLINE_CLEAR = "homemusic_offline_clear"
 
     /** Tempus's own «Выйти» in «Общие»: hidden, «Выйти» of the HomeMusic block takes its place. */

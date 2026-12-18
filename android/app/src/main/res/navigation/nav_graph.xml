@@ -169,7 +169,15 @@
         <action
             android:id="@+id/action_settingsFragment_to_equalizerFragment"
             app:destination="@id/equalizerFragment" />
+        <action
+            android:id="@+id/action_settingsFragment_to_dislikedSongsFragment"
+            app:destination="@id/dislikedSongsFragment" />
     </fragment>
+    <fragment
+        android:id="@+id/dislikedSongsFragment"
+        android:name="com.eddyizm.tempus.homemusic.DislikedSongsFragment"
+        android:label="DislikedSongsFragment"
+        tools:layout="@layout/fragment_disliked_songs" />
     <fragment
         android:id="@+id/searchFragment"
         android:name="com.eddyizm.tempus.ui.fragment.SearchFragment"

@@ -266,6 +266,11 @@
     <string name="homemusic_dislike">Не нравится</string>
     <string name="homemusic_disliked">Трек не будет попадать в миксы</string>
     <string name="homemusic_dislike_undo">Отменить</string>
+    <string name="homemusic_disliked_songs">Не нравятся</string>
+    <string name="homemusic_disliked_songs_hint">Нажмите 👎 у трека, чтобы он появился здесь</string>
+    <string name="homemusic_disliked_empty">Пока ничего нет</string>
+    <string name="homemusic_disliked_remove">Убрать из «Не нравится»</string>
+    <string name="homemusic_settings_disliked_summary">Треки, которые не попадают в миксы и волну</string>
     <!-- the cover pager, the next track while continuous play gets it (QueueAhead) -->
     <string name="homemusic_player_next_loading">Подбираем следующую песню…</string>
 

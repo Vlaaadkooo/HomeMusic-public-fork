@@ -71,6 +71,17 @@ object HubDislikes {
     private val changeListeners = CopyOnWriteArraySet<Runnable>()
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
+    // titles/artists of songs disliked in this process, until the next server sync brings fresh rows
+    private val knownSongs = ConcurrentHashMap<String, Child>()
+
+    // the last rows of GET /api/dislikes, for the titles/artists they carry
+    @Volatile
+    private var serverRows: List<DislikeOut> = emptyList()
+
+    // a mark taken back locally; a sync that started before its DELETE must not bring it back
+    private val removedAt = ConcurrentHashMap<String, Long>()
+    private const val REMOVED_TTL_MS = 120_000L
+
     @JvmStatic
     fun addChangeListener(listener: Runnable) {
         changeListeners.add(listener)
@@ -190,6 +201,50 @@ object HubDislikes {
         return "$server\n$user\n${HubConfig.remoteUrl().trim()}"
     }
 
+    /** The durable marks, newest first. */
+    @JvmStatic
+    fun marks(): List<DislikeMark> {
+        ensureMarks()
+        return try {
+            marksStore.entries().sortedByDescending { it.createdAt }
+        } catch (e: Exception) {
+            Log.w(TAG, "read dislike entries: ${e.message}")
+            emptyList()
+        }
+    }
+
+    /** Rows of the «Не нравятся» screen: every durable mark with the title/artist known for it. */
+    @JvmStatic
+    fun dislikedTracks(): List<Child> {
+        val entries = marks()
+        val known = HashMap<String, Child>()
+        known.putAll(knownSongs)
+        for (mark in entries) {
+            for (target in mark.targets) {
+                if (!HubTracks.isHub(target) || known.containsKey(target)) continue
+                val song = HubTracks.song(target)
+                if (!song.title.isNullOrBlank() || !song.artist.isNullOrBlank()) known[target] = song
+            }
+        }
+        return dislikedSongsOf(entries, serverRows, known)
+    }
+
+    /** Fetches the account's marks from the Hub now (the list screen is opened); errors are ignored. */
+    @JvmStatic
+    fun refresh() {
+        if (!HubConfig.isEnabled()) return
+        val account = boundAccount() ?: return
+        if (HomeServerStatus.isForcedOffline()) return
+        syncAccount(account)
+    }
+
+    /** Takes a mark back from the list: forgets it locally and sends the undo now or with the outbox. */
+    @JvmStatic
+    fun undislike(song: Child) {
+        if (song.id.isBlank()) return
+        setDisliked(HubPlays.contextOf(song.id), song, false)
+    }
+
     // bumped by clearMarks(): an in-flight fetch of the previous account must not write its marks back
     @Volatile
     private var marksGeneration = 0
@@ -232,12 +287,41 @@ object HubDislikes {
     @Synchronized
     private fun remember(id: String, disliked: Boolean) {
         ensureMarks()
-        if (disliked) dislikedIds.add(id) else dislikedIds.remove(id)
-        // before the tap returns: a flush of the outbox or a restart right after it cannot lose the mark
-        try {
-            marksStore.set(id, disliked, System.currentTimeMillis())
-        } catch (e: Exception) {
-            Log.w(TAG, "write dislike mark: ${e.message}")
+        if (disliked) {
+            val existing = try {
+                dislikeMarkTargets(marksStore, id)
+            } catch (e: Exception) {
+                Log.w(TAG, "read dislike mark: ${e.message}")
+                emptySet()
+            }
+            val targets = (existing + id).filter { it.isNotBlank() }.toSet()
+            dislikedIds.add(id)
+            val aliases = targets.toMutableSet()
+            for (row in serverRows) {
+                val rowTargets = listOfNotNull(
+                    row.ref?.trim()?.takeIf { it.isNotEmpty() }?.let { HubTracks.ID_PREFIX + it },
+                    row.ndSongId?.trim()?.takeIf { it.isNotEmpty() },
+                )
+                if (rowTargets.any { it in targets }) aliases.addAll(rowTargets)
+            }
+            aliases.forEach { removedAt.remove(it) }
+            // before the tap returns: a flush of the outbox or a restart right after it cannot lose the mark
+            try {
+                marksStore.set(id, true, System.currentTimeMillis())
+            } catch (e: Exception) {
+                Log.w(TAG, "write dislike mark: ${e.message}")
+            }
+        } else {
+            // a mark can name both a catalog ref and a Navidrome id: the whole mark goes
+            val targets = try {
+                removeDislikeMark(marksStore, id)
+            } catch (e: Exception) {
+                Log.w(TAG, "write dislike mark: ${e.message}")
+                setOf(id)
+            }
+            dislikedIds.removeAll(targets)
+            val now = System.currentTimeMillis()
+            targets.forEach { removedAt[it] = now }
         }
         notifyChanged()
     }
@@ -282,17 +366,42 @@ object HubDislikes {
                 Log.w(TAG, "sync dislikes: ${e.message}")
                 return@execute
             }
-            val changed = mergeServerMarks(dislikeMarksOf(server), generation, account)
-            if (changed) notifyChanged()
+            if (generation != marksGeneration || boundAccount() != account) return@execute
+            serverRows = server
+            mergeServerMarks(dislikeMarksOf(server), generation, account)
+            // even when the marks did not change, the rows may now give titles/artists to an open list
+            notifyChanged()
         }
+    }
+
+    private fun activeRemovals(): Set<String> {
+        val now = System.currentTimeMillis()
+        for (entry in removedAt.entries.toList()) {
+            if (now - entry.value >= REMOVED_TTL_MS) removedAt.remove(entry.key, entry.value)
+        }
+        return removedAt.keys.toSet()
+    }
+
+    private fun pendingUndislikes(): Set<String> = try {
+        PlayEventStore(outboxFile).head(Int.MAX_VALUE)
+            .filter { it.rejected == null && it.kind == PlayEvent.UNDISLIKE }
+            .mapNotNull { event -> event.ref?.let { HubTracks.ID_PREFIX + it } ?: event.ndSongId }
+            .toSet()
+    } catch (e: Exception) {
+        Log.w(TAG, "read pending undislikes: ${e.message}")
+        emptySet()
     }
 
     @Synchronized
     private fun mergeServerMarks(incoming: List<DislikeMark>, generation: Int, account: String): Boolean {
         if (generation != marksGeneration || boundAccount() != account) return false
         ensureMarks()
+        val blocked = activeRemovals() + pendingUndislikes()
+        val allowed = if (blocked.isEmpty()) incoming else incoming.filter { mark ->
+            mark.targets.none { it in blocked }
+        }
         val changed = try {
-            marksStore.merge(incoming)
+            marksStore.merge(allowed)
         } catch (e: Exception) {
             Log.w(TAG, "merge dislike marks: ${e.message}")
             false
@@ -310,6 +419,9 @@ object HubDislikes {
     fun clearMarks() {
         marksGeneration++
         dislikedIds.clear()
+        knownSongs.clear()
+        serverRows = emptyList()
+        removedAt.clear()
         marksLoaded = true
         try {
             marksStore.clear()
@@ -334,20 +446,32 @@ object HubDislikes {
         false
     }
 
+    private fun markTargetsOf(id: String): Set<String> = try {
+        dislikeMarkTargets(marksStore, id).ifEmpty { setOf(id) }
+    } catch (e: Exception) {
+        Log.w(TAG, "read dislike mark targets: ${e.message}")
+        setOf(id)
+    }
+
     /** The core without an activity: remember the mark and send it online or into the outbox. */
     private fun setDisliked(context: String?, song: Child, disliked: Boolean) {
         val id = song.id
+        if (!song.title.isNullOrBlank() || !song.artist.isNullOrBlank()) knownSongs[id] = song
+        val targets = if (disliked) setOf(id) else markTargetsOf(id)
         remember(id, disliked)
         serial.execute {
             if (!disliked) {
+                // a sync that started before the undo must not put the mark back while the DELETE waits here
+                if (isDisliked(id)) remember(id, false)
                 // a mark that is still waiting with the events is taken back there too, after it
-                if (hasPendingDislike(id) || offline()) undislikeLater(id)
-                else try {
-                    HubClient.undislike(id, HubPlays.client)
-                } catch (e: Exception) {
-                    Log.w(TAG, "undislike $id: ${e.message}")
-                    undislikeLater(id)
-                }
+                undislikeAction(
+                    id = id,
+                    targets = targets,
+                    offline = offline(),
+                    hasPendingDislike = ::hasPendingDislike,
+                    sendOnline = { HubClient.undislike(it, HubPlays.client) },
+                    queueUndislike = ::undislikeLater,
+                )
                 return@execute
             }
             // the snackbar action runs on another thread: the offline branch of the mark is decided on [serial]

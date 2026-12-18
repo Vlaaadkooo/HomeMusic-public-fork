@@ -7,6 +7,7 @@ import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import androidx.navigation.fragment.NavHostFragment
 import com.eddyizm.tempus.BuildConfig
 import com.eddyizm.tempus.R
 import com.eddyizm.tempus.database.AppDatabase
@@ -73,6 +74,10 @@ object HubSettings {
                 }
                 true
             }
+        }
+        fragment.findPreference<Preference>(HubConfig.PREF_DISLIKES)?.setOnPreferenceClickListener {
+            NavHostFragment.findNavController(fragment).navigate(R.id.action_settingsFragment_to_dislikedSongsFragment)
+            true
         }
         fragment.findPreference<Preference>(HubConfig.PREF_LEAVE)?.let { bindLeave(fragment, it) }
         fragment.findPreference<Preference>(HubConfig.PREF_TEMPUS_LOGOUT)?.isVisible = false

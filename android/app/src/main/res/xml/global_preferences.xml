@@ -67,6 +67,11 @@
             android:key="homemusic_mix_clear"
             android:title="@string/homemusic_settings_mix_clear" />
 
+        <Preference
+            android:key="homemusic_dislikes"
+            android:title="@string/homemusic_disliked_songs"
+            android:summary="@string/homemusic_settings_disliked_summary" />
+
         <SwitchPreference
             android:key="homemusic_smart_shuffle_in_modes"
             android:defaultValue="true"
