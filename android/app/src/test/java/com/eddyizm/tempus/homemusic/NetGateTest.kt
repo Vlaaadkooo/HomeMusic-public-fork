@@ -7,6 +7,7 @@ import androidx.media3.datasource.TransferListener
 import com.eddyizm.tempus.homemusic.NetGate.DataSourceFactory
 import okhttp3.Call
 import okhttp3.Connection
+import okhttp3.ConnectionPool
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -16,14 +17,19 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import org.mockito.kotlin.doAnswer
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /** The two gates of the forced offline mode, on a chain and a source that answer by themselves: no Android, no server. */
 class NetGateTest {
@@ -71,6 +77,25 @@ class NetGateTest {
 
         assertTrue(derived.interceptors.contains(gate))
         assertTrue(derived.networkInterceptors.contains(gate))
+    }
+
+    // Closing a pooled TLS socket writes to it: doing that on the main thread raises NetworkOnMainThreadException.
+    @Test fun idleConnectionsAreEvictedOffTheCallingThread() {
+        val pool = mock<ConnectionPool>()
+        val evictedOn = AtomicReference<Thread?>()
+        val done = CountDownLatch(1)
+        doAnswer {
+            evictedOn.set(Thread.currentThread())
+            done.countDown()
+        }.whenever(pool).evictAll()
+        val client = OkHttpClient.Builder().connectionPool(pool).build()
+        val caller = Thread.currentThread()
+
+        NetGate.remember(client)
+        NetGate.evictIdleConnections()
+
+        assertTrue("the remembered pool is evicted", done.await(2, TimeUnit.SECONDS))
+        assertNotSame("eviction must not run on the calling thread", caller, evictedOn.get())
     }
 
     // The media source gate of the player and of the download manager

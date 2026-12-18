@@ -51,9 +51,15 @@ object NetGate {
         pools += client.connectionPool
     }
 
-    /** Closes the idle connections of the remembered clients. A stream that is open goes on reading. */
+    /**
+     * Closes the idle connections of the remembered clients on [HomeMusic.io]. Closing a TLS socket writes a close
+     * notice, which StrictMode forbids on the main thread. A stream that is open goes on reading.
+     */
     @JvmStatic
-    fun evictIdleConnections() = pools.forEach { it.evictAll() }
+    fun evictIdleConnections() {
+        val snapshot = pools.toList()
+        HomeMusic.io.execute { snapshot.forEach { it.evictAll() } }
+    }
 
     /**
      * The factory [DownloadUtil.getHttpDataSourceFactory] hands to the player and to the download manager. The flag is
