@@ -4,6 +4,9 @@
 .DESCRIPTION
   Build from android/ with the Gradle Wrapper and sign with your own key.
   This checkout deliberately never writes the private family update feed.
+  Canonical HomeMusic release format: tag v<versionName> (for example v1.0.11)
+  and asset app-homemusic-release-<versionName>.apk (for example
+  app-homemusic-release-1.0.11.apk); versionName must not contain "-fork".
 #>
 [CmdletBinding()]
 param()

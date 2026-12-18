@@ -45,6 +45,8 @@ android {
         buildConfigField 'String', 'HUB_LOCAL_URL', '""'
         buildConfigField 'String', 'MUSIC_URL', '""'
         buildConfigField 'String', 'MUSIC_LOCAL_URL', '""'
+        buildConfigField 'String', 'GITHUB_OWNER', '"eddyizm"'
+        buildConfigField 'String', 'GITHUB_REPO', '"Tempus"'
 
         javaCompileOptions {
             annotationProcessorOptions {
@@ -116,8 +118,10 @@ android {
             applicationId = "app.homemusic.selfhost"
             // Own version line; -PhmVersionCode / -PhmVersionName override it for test builds.
             versionCode Integer.parseInt((project.findProperty('hmVersionCode') ?: '11').toString())
-            versionName((project.findProperty('hmVersionName') ?: '1.0.9-fork').toString())
+            versionName((project.findProperty('hmVersionName') ?: '1.0.9').toString())
             buildConfigField 'boolean', 'HOMEMUSIC', 'true'
+            buildConfigField 'String', 'GITHUB_OWNER', '"Vlaaadkooo"'
+            buildConfigField 'String', 'GITHUB_REPO', '"HomeMusic-public-fork"'
             buildConfigField 'String', 'HUB_URL', homemusicUrl('hmHubUrl', 'hubUrl')
             buildConfigField 'String', 'HUB_LOCAL_URL', homemusicUrl('hmHubLocalUrl', 'hubLocalUrl')
             // The music server (Navidrome) the sign-in screen offers, and its home address
