@@ -36,6 +36,7 @@ import com.eddyizm.tempus.homemusic.HubDislikes;
 import com.eddyizm.tempus.homemusic.HubTracks;
 import com.eddyizm.tempus.homemusic.HubWave;
 import com.eddyizm.tempus.homemusic.PlayerSkinColors;
+import com.eddyizm.tempus.homemusic.YandexHeart;
 import com.eddyizm.tempus.model.Download;
 import com.eddyizm.tempus.repository.PlaylistRepository;
 import com.eddyizm.tempus.service.MediaManager;
@@ -437,8 +438,13 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
                 trackLine.setText(getString(R.string.homemusic_player_wave_banner_track, title));
             }
             HubWave.bindSheetRow(yandexWaveBanner, song, this::dismissBottomSheet, fromPlayer);
-            loadYandexBannerBackground();
+            if (yandexWaveBanner.getVisibility() == View.VISIBLE) {
+                loadYandexBannerBackground();
+            }
         }
+
+        int sheetBackground = YandexHeart.yandexSheetBackgroundColor(requireContext());
+        YandexHeart.applyYandexHeartToggle(favoriteToggle, sheetBackground);
 
         View quickFavorite = view.findViewById(R.id.yandex_sheet_quick_favorite);
         yandexQuickFavoriteIcon = view.findViewById(R.id.yandex_sheet_quick_favorite_icon);
@@ -446,13 +452,10 @@ public class SongBottomSheetDialog extends BottomSheetDialogFragment implements 
             quickFavorite.setOnClickListener(v -> favoriteToggle.performClick());
         }
         if (yandexQuickFavoriteIcon != null) {
-            yandexQuickFavoriteIcon.setImageResource(favoriteToggle.isChecked()
-                    ? R.drawable.ic_yandex_heart_active
-                    : R.drawable.ic_yandex_heart_inactive);
+            final int quickBackground = YandexHeart.yandexQuickCircleColor(requireContext());
+            YandexHeart.applyYandexHeartImage(yandexQuickFavoriteIcon, favoriteToggle.isChecked(), quickBackground);
             favoriteToggle.setOnCheckedChangeListener((buttonView, isChecked) ->
-                    yandexQuickFavoriteIcon.setImageResource(isChecked
-                            ? R.drawable.ic_yandex_heart_active
-                            : R.drawable.ic_yandex_heart_inactive));
+                    YandexHeart.applyYandexHeartImage(yandexQuickFavoriteIcon, isChecked, quickBackground));
         }
 
         View quickDownload = view.findViewById(R.id.yandex_sheet_quick_download);

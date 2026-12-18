@@ -164,7 +164,7 @@
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="parent"
-            app:srcCompat="@drawable/ic_queue"
+            app:srcCompat="@drawable/ic_yandex_queue"
             app:tint="#FFFFFF" />
     </androidx.constraintlayout.widget.ConstraintLayout>
 
@@ -254,7 +254,7 @@
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toStartOf="@id/player_overflow_button"
             app:layout_constraintTop_toTopOf="parent"
-            app:srcCompat="@drawable/ic_share"
+            app:srcCompat="@drawable/ic_yandex_share"
             app:tint="#D9FFFFFF" />
 
         <ImageButton
@@ -292,7 +292,7 @@
         app:scrubber_enabled_size="8dp"
         app:unplayed_color="#4DFFFFFF" />
 
-    <TextView
+    <com.eddyizm.tempus.homemusic.YandexTimeTextView
         android:id="@+id/exo_position"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -305,7 +305,7 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/exo_progress" />
 
-    <TextView
+    <com.eddyizm.tempus.homemusic.YandexTimeTextView
         android:id="@+id/exo_duration"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -337,7 +337,7 @@
             android:contentDescription="@string/homemusic_dislike"
             android:padding="0dp"
             android:scaleType="fitCenter"
-            android:src="@drawable/ic_homemusic_dislike"
+            android:src="@drawable/ic_yandex_dislike"
             android:visibility="gone"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent"
@@ -444,12 +444,6 @@
         app:layout_constraintTop_toBottomOf="@id/yandex_player_transport">
 
         <ImageButton
-            android:id="@+id/exo_shuffle"
-            android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:visibility="gone" />
-
-        <ImageButton
             android:id="@+id/exo_repeat_toggle"
             android:layout_width="72dp"
             android:layout_height="44dp"
@@ -463,7 +457,7 @@
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent"
             app:srcCompat="@drawable/ic_repeat"
-            app:tint="#E6FFFFFF" />
+            app:tint="#D9FFFFFF" />
 
         <ImageButton
             android:id="@+id/yandex_player_lyrics_button"
@@ -474,26 +468,26 @@
             android:padding="11dp"
             android:scaleType="centerInside"
             app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toStartOf="@id/yandex_player_download_button"
+            app:layout_constraintEnd_toStartOf="@id/exo_shuffle"
             app:layout_constraintStart_toEndOf="@id/exo_repeat_toggle"
             app:layout_constraintTop_toTopOf="parent"
-            app:srcCompat="@drawable/ic_lyrics"
-            app:tint="#E6FFFFFF" />
+            app:srcCompat="@drawable/ic_yandex_lyrics"
+            app:tint="#D9FFFFFF" />
 
         <ImageButton
-            android:id="@+id/yandex_player_download_button"
+            android:id="@+id/exo_shuffle"
             android:layout_width="72dp"
             android:layout_height="44dp"
             android:background="@drawable/bg_yandex_pill"
-            android:contentDescription="@string/homemusic_player_download"
+            android:contentDescription="@string/homemusic_player_shuffle"
             android:padding="11dp"
             android:scaleType="centerInside"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toEndOf="@id/yandex_player_lyrics_button"
             app:layout_constraintTop_toTopOf="parent"
-            app:srcCompat="@drawable/ic_download"
-            app:tint="#E6FFFFFF" />
+            app:srcCompat="@drawable/ic_shuffle"
+            app:tint="#D9FFFFFF" />
     </androidx.constraintlayout.widget.ConstraintLayout>
 
     <!-- Bottom context banner -->
@@ -530,7 +524,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:gravity="center_vertical"
+            android:gravity="center"
             android:orientation="vertical"
             android:paddingStart="16dp"
             android:paddingEnd="16dp">
@@ -541,6 +535,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:fontFamily="@font/inter"
+                android:gravity="center"
                 android:singleLine="true"
                 android:text="@string/homemusic_player_wave_banner_title"
                 android:textColor="#D9FFFFFF"
@@ -552,6 +547,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:fontFamily="@font/inter"
+                android:gravity="center"
                 android:singleLine="true"
                 android:text="@string/homemusic_player_wave_banner_title"
                 android:textColor="#FFFFFF"
@@ -604,7 +600,7 @@
             android:layout_height="wrap_content"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:padding="16dp"
-            app:srcCompat="@drawable/ic_queue" />
+            app:srcCompat="@drawable/ic_yandex_queue" />
     </androidx.constraintlayout.widget.ConstraintLayout>
 
     <!-- Classic smart-rec row is intentionally absent in this skin; HubSmartUi handles it being optional. -->

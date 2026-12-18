@@ -3,6 +3,7 @@ package com.eddyizm.tempus.ui.fragment;
 import android.content.ComponentName;
 import android.os.Bundle;
 import android.os.Handler;
+import android.text.TextUtils;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -10,6 +11,7 @@ import android.view.ViewGroup;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.Fragment;
@@ -25,6 +27,11 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.eddyizm.tempus.R;
 import com.eddyizm.tempus.databinding.InnerFragmentPlayerQueueBinding;
+import com.eddyizm.tempus.homemusic.HubPlays;
+import com.eddyizm.tempus.homemusic.HubSmart;
+import com.eddyizm.tempus.homemusic.HubWave;
+import com.eddyizm.tempus.homemusic.PlayerSkinColors;
+import com.eddyizm.tempus.homemusic.WaveSession;
 import com.eddyizm.tempus.interfaces.ClickCallback;
 import com.eddyizm.tempus.service.DownloaderManager;
 import com.eddyizm.tempus.service.MediaManager;
@@ -73,9 +80,11 @@ public class PlayerQueueFragment extends Fragment implements ClickCallback {
 
     private PlayerSongQueueAdapter playerSongQueueAdapter;
     private List<Child> localQueue = new ArrayList<>();
+    private boolean yandexSkin;
 
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
+        yandexSkin = Preferences.PLAYER_SKIN_YANDEX.equals(Preferences.getPlayerSkin());
         bind = InnerFragmentPlayerQueueBinding.inflate(inflater, container, false);
         View view = bind.getRoot();
 
@@ -103,9 +112,94 @@ public class PlayerQueueFragment extends Fragment implements ClickCallback {
             fabLoadQueue.setVisibility(View.GONE);
         }
 
+        initYandexQueue();
+
         initQueueRecyclerView();
 
         return view;
+    }
+
+    private void initYandexQueue() {
+        if (!yandexSkin || bind == null) return;
+
+        bind.fabMenuContainer.setVisibility(View.GONE);
+        bind.yandexQueueTopBar.setVisibility(View.VISIBLE);
+
+        int topPadding = Math.round(64f * getResources().getDisplayMetrics().density);
+        bind.playerQueueRecyclerView.setPadding(
+                bind.playerQueueRecyclerView.getPaddingLeft(),
+                topPadding,
+                bind.playerQueueRecyclerView.getPaddingRight(),
+                bind.playerQueueRecyclerView.getPaddingBottom());
+
+        bind.yandexQueueBackButton.setOnClickListener(v -> {
+            PlayerBottomSheetFragment fragment = (PlayerBottomSheetFragment) requireActivity()
+                    .getSupportFragmentManager().findFragmentByTag("PlayerBottomSheet");
+            if (fragment != null) fragment.goBackToFirstPage();
+        });
+        bind.yandexQueueRemoteButton.setOnClickListener(v ->
+                com.eddyizm.tempus.lan.LanDevicePicker.toggle(requireActivity()));
+        bind.yandexQueueQueueButton.setOnClickListener(v -> scrollToCurrentQueueItem());
+
+        com.eddyizm.tempus.lan.LanRemoteSession.state().observe(getViewLifecycleOwner(), state -> {
+            if (bind == null) return;
+            boolean active = state.getActive();
+            bind.yandexQueueRemoteButton.setSelected(active);
+            bind.yandexQueueRemoteButton.setContentDescription(active
+                    ? getString(R.string.lan_controlling, state.getName())
+                    : getString(R.string.lan_play_on));
+        });
+
+        playerBottomSheetViewModel.getYandexBackgroundColor().observe(getViewLifecycleOwner(), color -> {
+            if (bind == null) return;
+            int resolved = color != null ? color : PlayerSkinColors.FALLBACK_BACKGROUND;
+            bind.getRoot().setBackgroundColor(resolved);
+        });
+        playerBottomSheetViewModel.getLiveMedia().observe(getViewLifecycleOwner(), this::updateYandexQueueTitle);
+        updateYandexQueueTitle(playerBottomSheetViewModel.getLiveMedia().getValue());
+    }
+
+    private void scrollToCurrentQueueItem() {
+        if (bind == null) return;
+        if (com.eddyizm.tempus.lan.LanRemoteSession.isActive()) {
+            int index = com.eddyizm.tempus.lan.LanRemoteSession.current().getIndex();
+            if (index >= 0) bind.playerQueueRecyclerView.scrollToPosition(index);
+            return;
+        }
+        if (mediaBrowserListenableFuture == null) return;
+        mediaBrowserListenableFuture.addListener(() -> {
+            try {
+                int index = mediaBrowserListenableFuture.get().getCurrentMediaItemIndex();
+                requireActivity().runOnUiThread(() -> {
+                    if (bind != null) bind.playerQueueRecyclerView.scrollToPosition(index);
+                });
+            } catch (Exception e) {
+                Log.e(TAG, "Failed to scroll to current queue item", e);
+            }
+        }, MoreExecutors.directExecutor());
+    }
+
+    private void updateYandexQueueTitle(@Nullable Child media) {
+        if (!yandexSkin || bind == null) return;
+        bind.yandexQueueTitle.setText(resolveYandexQueueTitle(media));
+    }
+
+    private String resolveYandexQueueTitle(@Nullable Child media) {
+        if (media != null) {
+            String waveTitle = HubWave.titleFor(media.getId());
+            if (!TextUtils.isEmpty(waveTitle)) return waveTitle;
+            String context = HubPlays.INSTANCE.contextOf(media.getId());
+            if (context != null) {
+                if (context.startsWith(WaveSession.CONTEXT_PREFIX)) {
+                    return getString(R.string.homemusic_wave_title);
+                }
+                String listTitle = HubSmart.titleFor(context);
+                if (!TextUtils.isEmpty(listTitle)) return listTitle;
+                if (context.startsWith("mix:")) return getString(R.string.homemusic_mix_title);
+                if ("liked".equals(context)) return getString(R.string.homemusic_liked_songs);
+            }
+        }
+        return getString(R.string.homemusic_player_queue);
     }
 
     @Override
@@ -183,7 +277,10 @@ public class PlayerQueueFragment extends Fragment implements ClickCallback {
         playerSongQueueAdapter = new PlayerSongQueueAdapter(this);
         bind.playerQueueRecyclerView.setAdapter(playerSongQueueAdapter);
         // HomeMusic: ✨ marks the smart shuffle's recommendations; «+» makes one an own song
-        com.eddyizm.tempus.homemusic.HubSmart.INSTANCE.getVersion().observe(getViewLifecycleOwner(), v -> playerSongQueueAdapter.notifyDataSetChanged());
+        com.eddyizm.tempus.homemusic.HubSmart.INSTANCE.getVersion().observe(getViewLifecycleOwner(), v -> {
+            playerSongQueueAdapter.notifyDataSetChanged();
+            updateYandexQueueTitle(playerBottomSheetViewModel.getLiveMedia().getValue());
+        });
         reapplyPlayback();
 
         playerBottomSheetViewModel.getQueueSong().observe(getViewLifecycleOwner(), queue -> {

@@ -305,9 +305,11 @@
     <string name="homemusic_player_collapse">Свернуть</string>
     <string name="homemusic_player_share">Поделиться</string>
     <string name="homemusic_player_queue">Очередь</string>
+    <string name="homemusic_queue_back">Назад</string>
     <string name="homemusic_player_more">Ещё</string>
     <string name="homemusic_player_lyrics">Текст песни</string>
     <string name="homemusic_player_repeat">Повтор</string>
+    <string name="homemusic_player_shuffle">Перемешивание</string>
     <string name="homemusic_player_download">Скачать</string>
     <string name="homemusic_player_wave_banner_title">Моя волна по треку</string>
     <string name="homemusic_player_wave_banner_track">▶ %1$s</string>

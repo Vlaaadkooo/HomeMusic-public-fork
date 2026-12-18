@@ -16,9 +16,16 @@
         android:layout_height="0dp"
         android:layout_weight="1"
         app:controller_layout_id="@layout/inner_fragment_player_controller_layout_yandex"
+        app:pause_icon="@drawable/ic_yandex_player_pause"
+        app:play_icon="@drawable/ic_yandex_player_play"
+        app:repeat_all_icon="@drawable/ic_repeat"
+        app:repeat_off_icon="@drawable/ic_repeat"
+        app:repeat_one_icon="@drawable/ic_repeat_one"
         app:repeat_toggle_modes="all|one"
-        app:show_shuffle_button="false"
+        app:show_shuffle_button="true"
         app:show_rewind_button="false"
         app:show_fastforward_button="false"
-        app:show_timeout="0" />
+        app:show_timeout="0"
+        app:shuffle_off_icon="@drawable/ic_shuffle"
+        app:shuffle_on_icon="@drawable/ic_shuffle" />
 </LinearLayout>

@@ -55,7 +55,7 @@
             android:fontFamily="@font/inter"
             android:singleLine="true"
             android:text="@string/label_placeholder"
-            android:textColor="#111111"
+            android:textColor="@color/homemusic_yandex_sheet_text_primary"
             android:textFontWeight="700"
             android:textSize="18sp"
             app:layout_constraintEnd_toStartOf="@id/button_favorite"
@@ -73,7 +73,7 @@
             android:fontFamily="@font/inter"
             android:singleLine="true"
             android:text="@string/label_placeholder"
-            android:textColor="#6E6E6E"
+            android:textColor="@color/homemusic_yandex_sheet_text_secondary"
             android:textSize="13sp"
             app:layout_constraintEnd_toStartOf="@id/button_favorite"
             app:layout_constraintStart_toEndOf="@id/song_cover_image_view"
@@ -118,7 +118,7 @@
                 android:fontFamily="@font/inter"
                 android:singleLine="true"
                 android:text="@string/homemusic_player_wave_banner_title"
-                android:textColor="#FFFFFF"
+                android:textColor="@color/homemusic_yandex_sheet_wave_text"
                 android:textSize="11sp" />
 
             <TextView
@@ -128,7 +128,7 @@
                 android:ellipsize="end"
                 android:fontFamily="@font/inter"
                 android:singleLine="true"
-                android:textColor="#FFFFFF"
+                android:textColor="@color/homemusic_yandex_sheet_wave_text"
                 android:textFontWeight="700"
                 android:textSize="15sp" />
         </LinearLayout>
@@ -173,7 +173,7 @@
                 android:fontFamily="@font/inter"
                 android:singleLine="true"
                 android:text="@string/homemusic_player_like"
-                android:textColor="#111111"
+                android:textColor="@color/homemusic_yandex_sheet_text_primary"
                 android:textSize="12sp" />
         </LinearLayout>
 
@@ -196,7 +196,7 @@
                 android:padding="16dp"
                 android:scaleType="fitCenter"
                 app:srcCompat="@drawable/ic_download"
-                app:tint="#111111" />
+                app:tint="@color/homemusic_yandex_sheet_text_primary" />
 
             <TextView
                 android:id="@+id/yandex_sheet_quick_download_label"
@@ -206,7 +206,7 @@
                 android:fontFamily="@font/inter"
                 android:singleLine="true"
                 android:text="@string/song_bottom_sheet_download"
-                android:textColor="#111111"
+                android:textColor="@color/homemusic_yandex_sheet_text_primary"
                 android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
@@ -226,7 +226,7 @@
             <TextView
                 android:id="@+id/share_text_view"
                 style="@style/HomeMusicYandexSheetRow"
-                android:drawableStart="@drawable/ic_share"
+                android:drawableStart="@drawable/ic_yandex_share"
                 android:text="@string/song_bottom_sheet_share"
                 android:visibility="gone" />
 
@@ -238,14 +238,14 @@
 
             <TextView
                 android:id="@+id/remove_from_playlist_text_view"
-                style="@style/HomeMusicYandexSheetRow"
+                style="@style/HomeMusicYandexSheetRow.Muted"
                 android:drawableStart="@drawable/ic_playlist_remove"
                 android:text="@string/song_bottom_sheet_remove_from_playlist"
                 android:visibility="gone" />
 
             <TextView
                 android:id="@+id/homemusic_remove_from_liked_text_view"
-                style="@style/HomeMusicYandexSheetRow"
+                style="@style/HomeMusicYandexSheetRow.Muted"
                 android:drawableStart="@drawable/ic_delete"
                 android:text="@string/homemusic_liked_remove"
                 android:visibility="gone" />
@@ -279,7 +279,7 @@
             <TextView
                 android:id="@+id/add_to_queue_text_view"
                 style="@style/HomeMusicYandexSheetRow"
-                android:drawableStart="@drawable/ic_queue"
+                android:drawableStart="@drawable/ic_yandex_queue"
                 android:text="@string/song_bottom_sheet_add_to_queue" />
 
             <TextView
@@ -296,15 +296,15 @@
 
             <TextView
                 android:id="@+id/remove_text_view"
-                style="@style/HomeMusicYandexSheetRow"
+                style="@style/HomeMusicYandexSheetRow.Muted"
                 android:drawableStart="@drawable/ic_delete"
                 android:text="@string/song_bottom_sheet_remove"
                 android:visibility="gone" />
 
             <TextView
                 android:id="@+id/homemusic_dislike_text_view"
-                style="@style/HomeMusicYandexSheetRow"
-                android:drawableStart="@drawable/ic_homemusic_dislike"
+                style="@style/HomeMusicYandexSheetRow.Muted"
+                android:drawableStart="@drawable/ic_yandex_dislike"
                 android:text="@string/homemusic_dislike"
                 android:visibility="gone" />
 

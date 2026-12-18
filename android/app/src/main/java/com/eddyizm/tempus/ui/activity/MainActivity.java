@@ -306,6 +306,17 @@ public class MainActivity extends BaseActivity {
         bottomSheetController.addCallback(bottomSheetCallback);
         bottomSheetController.replaceFragment(R.id.player_bottom_sheet);
         bottomSheetController.checkAfterStateChanged(mainViewModel);
+        if (Preferences.PLAYER_SKIN_YANDEX.equals(Preferences.getPlayerSkin())) {
+            int base = isLandscape || Preferences.getHideBottomNavbarOnPortrait() ? 56 : 136;
+            bottomSheetBehavior.setPeekHeight(Math.round(miniPlayerPeekHeight(base)
+                    * getResources().getDisplayMetrics().density));
+        }
+    }
+
+    /** The Yandex mini-player pill adds 12dp height and a 12dp bottom margin over the classic bar. */
+    private int miniPlayerPeekHeight(int classicDp) {
+        return Preferences.PLAYER_SKIN_YANDEX.equals(Preferences.getPlayerSkin())
+                ? classicDp + 20 : classicDp;
     }
 
     public void initBackPressedDispatcher() {
@@ -436,19 +447,19 @@ public class MainActivity extends BaseActivity {
         // Ignore orientation change, bottom navbar always hidden
         if (Preferences.getHideBottomNavbarOnPortrait()) {
             navigationController.setNavbarVisibility(false);
-            bottomSheetController.setPeekHeight(56, displayDensity);
+            bottomSheetController.setPeekHeight(miniPlayerPeekHeight(56), displayDensity);
             navigationController.setSystemBarsVisibility(this, !isLandscape);
             return;
         }
 
         if (!isLandscape) {
             // Show app navbar + show system bars
-            bottomSheetController.setPeekHeight(136, displayDensity);
+            bottomSheetController.setPeekHeight(miniPlayerPeekHeight(136), displayDensity);
             navigationController.setNavbarVisibility(true);
             navigationController.setSystemBarsVisibility(this, true);
         } else {
             // Hide app navbar + hide system bars
-            bottomSheetController.setPeekHeight(56, displayDensity);
+            bottomSheetController.setPeekHeight(miniPlayerPeekHeight(56), displayDensity);
             // HomeMusic: the system bars are hidden, so no gesture-bar inset on top of the peek (it showed a strip
             // of the expanded player under the mini player)
             if (bottomSheetBehavior != null) bottomSheetBehavior.setGestureInsetBottomIgnored(true);

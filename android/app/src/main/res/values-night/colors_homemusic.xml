@@ -2,4 +2,18 @@
 <resources>
     <!-- The PWA's color-danger, dark theme -->
     <color name="homemusic_danger">#F26B63</color>
+
+    <!-- Yandex track sheet: light values in values/colors_homemusic.xml. -->
+    <color name="homemusic_yandex_sheet_background">#181818</color>
+    <color name="homemusic_yandex_sheet_drag_handle">#3A3A3A</color>
+    <color name="homemusic_yandex_sheet_cover_placeholder">#2A2A2A</color>
+    <color name="homemusic_yandex_sheet_quick_circle">#2A2A2A</color>
+    <color name="homemusic_yandex_sheet_text_primary">#FFFFFF</color>
+    <color name="homemusic_yandex_sheet_text_secondary">#9A9A9A</color>
+    <color name="homemusic_yandex_sheet_text_muted">#9A9A9A</color>
+    <color name="homemusic_yandex_sheet_wave_text">#FFFFFF</color>
+    <!-- Yandex mini-player pill: light values in values/colors_homemusic.xml. -->
+    <color name="homemusic_yandex_mini_background">#2B2B2B</color>
+    <color name="homemusic_yandex_mini_title">#F5F5F5</color>
+    <color name="homemusic_yandex_mini_artist">#B0B0B0</color>
 </resources>

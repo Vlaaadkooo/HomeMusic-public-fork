@@ -1,0 +1,100 @@
+@file:JvmName("YandexHeart")
+
+package com.eddyizm.tempus.homemusic
+
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.util.StateSet
+import android.view.View
+import android.widget.CompoundButton
+import android.widget.ImageView
+import androidx.appcompat.content.res.AppCompatResources
+import androidx.core.graphics.drawable.DrawableCompat
+import com.eddyizm.tempus.R
+
+private fun vector(context: Context, resId: Int): Drawable =
+    AppCompatResources.getDrawable(context, resId)!!.mutate()
+
+fun yandexHeartDrawable(context: Context, checked: Boolean, backgroundArgb: Int): Drawable {
+    val drawable = vector(
+        context,
+        if (checked) R.drawable.ic_yandex_heart_active else R.drawable.ic_yandex_heart_inactive
+    )
+    if (!checked) DrawableCompat.setTint(drawable, heartOutlineColor(backgroundArgb))
+    return drawable
+}
+
+fun yandexHeartSelector(context: Context, backgroundArgb: Int): StateListDrawable {
+    val active = vector(context, R.drawable.ic_yandex_heart_active)
+    DrawableCompat.setTint(active, HEART_ACTIVE_COLOR)
+    val inactive = vector(context, R.drawable.ic_yandex_heart_inactive)
+    DrawableCompat.setTint(inactive, heartOutlineColor(backgroundArgb))
+    return StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_checked), active)
+        addState(StateSet.WILD_CARD, inactive)
+    }
+}
+
+fun applyYandexHeartToggle(button: CompoundButton, backgroundArgb: Int) {
+    button.background = yandexHeartSelector(button.context, backgroundArgb)
+    button.refreshDrawableState()
+}
+
+fun applyYandexHeartImage(image: ImageView, checked: Boolean, backgroundArgb: Int) {
+    image.setImageDrawable(yandexHeartDrawable(image.context, checked, backgroundArgb))
+}
+
+/** The actual solid color of a view's shape/color background, so a heart matches what is behind it. */
+fun resolveBackgroundColor(view: View, fallback: Int): Int {
+    val background = view.background ?: return fallback
+    return when (background) {
+        is ColorDrawable -> background.color
+        is GradientDrawable -> background.color?.defaultColor ?: fallback
+        else -> fallback
+    }
+}
+
+fun isNightMode(context: Context): Boolean =
+    (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+        Configuration.UI_MODE_NIGHT_YES
+
+fun yandexSheetBackgroundColor(context: Context): Int =
+    yandexSheetBackgroundColor(isNightMode(context))
+
+fun yandexSheetBackgroundColor(night: Boolean): Int =
+    if (night) 0xFF181818.toInt() else 0xFFF7F7F7.toInt()
+
+fun yandexQuickCircleColor(context: Context): Int =
+    yandexQuickCircleColor(isNightMode(context))
+
+fun yandexQuickCircleColor(night: Boolean): Int =
+    if (night) 0xFF2A2A2A.toInt() else 0xFFECECEC.toInt()
+
+const val YANDEX_MINI_BACKGROUND_LIGHT = 0xFFEDEDED.toInt()
+const val YANDEX_MINI_BACKGROUND_DARK = 0xFF2B2B2B.toInt()
+const val YANDEX_MINI_TITLE_LIGHT = 0xFF111111.toInt()
+const val YANDEX_MINI_TITLE_DARK = 0xFFF5F5F5.toInt()
+const val YANDEX_MINI_ARTIST_LIGHT = 0xFF6E6E6E.toInt()
+const val YANDEX_MINI_ARTIST_DARK = 0xFFB0B0B0.toInt()
+
+fun yandexMiniBackgroundColor(context: Context): Int =
+    yandexMiniBackgroundColor(isNightMode(context))
+
+fun yandexMiniBackgroundColor(night: Boolean): Int =
+    if (night) YANDEX_MINI_BACKGROUND_DARK else YANDEX_MINI_BACKGROUND_LIGHT
+
+fun yandexMiniTitleColor(context: Context): Int =
+    yandexMiniTitleColor(isNightMode(context))
+
+fun yandexMiniTitleColor(night: Boolean): Int =
+    if (night) YANDEX_MINI_TITLE_DARK else YANDEX_MINI_TITLE_LIGHT
+
+fun yandexMiniArtistColor(context: Context): Int =
+    yandexMiniArtistColor(isNightMode(context))
+
+fun yandexMiniArtistColor(night: Boolean): Int =
+    if (night) YANDEX_MINI_ARTIST_DARK else YANDEX_MINI_ARTIST_LIGHT

@@ -8,6 +8,9 @@ import kotlin.math.max
 import kotlin.math.min
 
 const val FALLBACK_BACKGROUND = 0xFF1D2120.toInt()
+const val HEART_ACTIVE_COLOR = 0xFFFF3B30.toInt()
+const val HEART_OUTLINE_DARK = 0xFF111111.toInt()
+const val HEART_OUTLINE_LIGHT = 0xFFFFFFFF.toInt()
 
 private const val MIN_VALUE = 0.12f
 private const val MAX_VALUE = 0.45f
@@ -111,4 +114,16 @@ private fun clampedBackground(r: Int, g: Int, b: Int): Int {
     val green = ((g1 + match) * 255f + 0.5f).toInt().coerceIn(0, 255)
     val blue = ((b1 + match) * 255f + 0.5f).toInt().coerceIn(0, 255)
     return (0xFF shl 24) or (red shl 16) or (green shl 8) or blue
+}
+
+/**
+ * The Yandex inactive heart outline: white on dark player/sheet surfaces, near-black on light ones.
+ * Uses the given surface's RGB channels; the outline itself is fully opaque.
+ */
+fun heartOutlineColor(backgroundArgb: Int): Int {
+    val r = ((backgroundArgb ushr 16) and 0xFF) / 255f
+    val g = ((backgroundArgb ushr 8) and 0xFF) / 255f
+    val b = (backgroundArgb and 0xFF) / 255f
+    val luminance = 0.2126f * r + 0.7152f * g + 0.0722f * b
+    return if (luminance < 0.5f) HEART_OUTLINE_LIGHT else HEART_OUTLINE_DARK
 }

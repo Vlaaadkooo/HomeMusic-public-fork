@@ -1,8 +1,10 @@
 package com.eddyizm.tempus.ui.fragment;
 
+import com.eddyizm.tempus.homemusic.HubSmart;
 import com.eddyizm.tempus.homemusic.HubSmartUi;
 import com.eddyizm.tempus.homemusic.HubTracks;
 import com.eddyizm.tempus.homemusic.PlayerSeekBar;
+import com.eddyizm.tempus.homemusic.YandexHeart;
 
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -57,7 +59,6 @@ import androidx.viewpager2.widget.ViewPager2;
 
 import com.eddyizm.tempus.R;
 import com.eddyizm.tempus.databinding.InnerFragmentPlayerControllerBinding;
-import com.eddyizm.tempus.service.DownloaderManager;
 import com.eddyizm.tempus.service.MediaService;
 import com.eddyizm.tempus.ui.activity.MainActivity;
 import com.eddyizm.tempus.ui.dialog.PlaybackSpeedDialog;
@@ -81,14 +82,9 @@ import com.eddyizm.tempus.homemusic.HomeOffline;
 import com.eddyizm.tempus.homemusic.PlayerSkinColors;
 import com.eddyizm.tempus.homemusic.WaveOrigin;
 import com.eddyizm.tempus.homemusic.WaveSession;
-import com.eddyizm.tempus.model.Download;
 import com.eddyizm.tempus.subsonic.models.Child;
 import com.eddyizm.tempus.util.Constants;
 import com.eddyizm.tempus.upnp.UpnpPlayer;
-import com.eddyizm.tempus.util.DownloadUtil;
-import com.eddyizm.tempus.util.ExternalAudioReader;
-import com.eddyizm.tempus.util.ExternalAudioWriter;
-import com.eddyizm.tempus.util.MappingUtil;
 import com.eddyizm.tempus.util.MusicUtil;
 import com.eddyizm.tempus.util.Preferences;
 import com.eddyizm.tempus.viewmodel.PlayerBottomSheetViewModel;
@@ -117,10 +113,11 @@ public class PlayerControllerFragment extends Fragment {
     private static final float COVER_PLAYING_SCALE = 1.0f;
     private static final long COVER_SCALE_DURATION_MS = 200L;
     private static final int YANDEX_ACCENT = 0xFFFFE200;
-    private static final int YANDEX_INACTIVE_ICON = 0xE6FFFFFF;
+    private static final int YANDEX_INACTIVE_ICON = 0xD9FFFFFF;
     private static final int YANDEX_PLAY_ICON = 0xFF111111;
 
     private boolean yandexSkin;
+    private int yandexBackgroundColor = PlayerSkinColors.FALLBACK_BACKGROUND;
     private String yandexCoverId;
     private CustomTarget<Bitmap> yandexCoverTarget;
     private TextView yandexPlayerContextTitle;
@@ -130,7 +127,7 @@ public class PlayerControllerFragment extends Fragment {
     private ImageButton yandexPlayerShareButton;
     private ImageView yandexPlayerTrackThumb;
     private ImageButton yandexPlayerLyricsButton;
-    private ImageButton yandexPlayerDownloadButton;
+    private ImageButton yandexPlayerShuffleButton;
     private ImageButton yandexPlayerRepeatButton;
     private View yandexPlayerContextBanner;
     private ImageView yandexPlayerBannerImage;
@@ -236,7 +233,7 @@ public class PlayerControllerFragment extends Fragment {
         yandexPlayerShareButton = null;
         yandexPlayerTrackThumb = null;
         yandexPlayerLyricsButton = null;
-        yandexPlayerDownloadButton = null;
+        yandexPlayerShuffleButton = null;
         yandexPlayerRepeatButton = null;
         yandexPlayerContextBanner = null;
         yandexPlayerBannerImage = null;
@@ -254,7 +251,7 @@ public class PlayerControllerFragment extends Fragment {
             bind.playerRemoteToggle.setText(getString(R.string.lan_operating_on, state.getName()));
             bind.playerRemoteToggle.setContentDescription(getString(R.string.lan_controlling, state.getName()));
             bind.playerRemoteToggle.setSelected(true);
-            bind.nowPlayingMediaControllerView.setShowShuffleButton(!yandexSkin);
+            bind.nowPlayingMediaControllerView.setShowShuffleButton(true);
             bind.nowPlayingMediaControllerView.setRepeatToggleModes(RepeatModeUtil.REPEAT_TOGGLE_MODE_ALL | RepeatModeUtil.REPEAT_TOGGLE_MODE_ONE);
             bind.nowPlayingMediaControllerView.setShowRewindButton(false);
             bind.nowPlayingMediaControllerView.setShowFastForwardButton(false);
@@ -262,8 +259,8 @@ public class PlayerControllerFragment extends Fragment {
             bind.nowPlayingMediaControllerView.setShowNextButton(true);
             renderYandexRemoteState(true, state.getName());
             updateYandexRepeatTint(remotePlayer.getRepeatMode());
+            updateYandexShuffleTint(remotePlayer);
             updateYandexCoverScale(state.getPlaying());
-            updateYandexDownloadState(playerBottomSheetViewModel.getLiveMedia().getValue());
             playbackSpeedButton.setVisibility(View.VISIBLE);
             skipSilenceToggleButton.setVisibility(View.GONE);
             buttonFavorite.setVisibility(View.VISIBLE);
@@ -290,7 +287,7 @@ public class PlayerControllerFragment extends Fragment {
                 setMetadata(browser.getMediaMetadata());
                 setMediaInfo(browser.getMediaMetadata());
                 updateYandexCoverScale(browser.isPlaying());
-                updateYandexDownloadState(playerBottomSheetViewModel.getLiveMedia().getValue());
+                updateYandexShuffleTint(browser);
             }
         }
     }
@@ -303,10 +300,17 @@ public class PlayerControllerFragment extends Fragment {
 
     private void applyYandexBackground(int color) {
         if (!yandexSkin || bind == null) return;
+        yandexBackgroundColor = color;
         bind.getRoot().setBackgroundColor(color);
         bind.nowPlayingMediaControllerView.setBackgroundColor(color);
         View controller = bind.getRoot().findViewById(R.id.now_playing_media_controller_layout);
         if (controller != null) controller.setBackgroundColor(color);
+        if (playerBottomSheetViewModel != null) {
+            playerBottomSheetViewModel.setYandexBackgroundColor(color);
+        }
+        if (buttonFavorite != null) {
+            YandexHeart.applyYandexHeartToggle(buttonFavorite, color);
+        }
     }
 
     private void updateYandexCover(String coverArtId) {
@@ -379,7 +383,7 @@ public class PlayerControllerFragment extends Fragment {
         yandexPlayerShareButton = root.findViewById(R.id.yandex_player_share_button);
         yandexPlayerTrackThumb = root.findViewById(R.id.yandex_player_track_thumb);
         yandexPlayerLyricsButton = root.findViewById(R.id.yandex_player_lyrics_button);
-        yandexPlayerDownloadButton = root.findViewById(R.id.yandex_player_download_button);
+        yandexPlayerShuffleButton = root.findViewById(R.id.exo_shuffle);
         yandexPlayerRepeatButton = root.findViewById(R.id.exo_repeat_toggle);
         yandexPlayerContextBanner = root.findViewById(R.id.yandex_player_context_banner);
         yandexPlayerBannerImage = root.findViewById(R.id.yandex_player_banner_image);
@@ -409,26 +413,21 @@ public class PlayerControllerFragment extends Fragment {
         if (yandexPlayerShareButton != null) {
             yandexPlayerShareButton.setOnClickListener(v -> shareCurrentTrack());
         }
-        if (yandexPlayerDownloadButton != null) {
-            yandexPlayerDownloadButton.setOnClickListener(v -> downloadCurrentTrack());
-        }
         if (yandexPlayerContextBanner != null) {
             yandexPlayerContextBanner.setOnClickListener(v -> startWaveFromCurrentTrack());
         }
-        HubSmart.INSTANCE.getVersion().observe(getViewLifecycleOwner(), version ->
-                updateYandexMediaState(playerBottomSheetViewModel.getLiveMedia().getValue()));
-        HomeOffline.observeDownloads(getViewLifecycleOwner(), () ->
-                updateYandexDownloadState(playerBottomSheetViewModel.getLiveMedia().getValue()));
-        MappingUtil.observeExternalAudioRefresh(getViewLifecycleOwner(), () ->
-                updateYandexDownloadState(playerBottomSheetViewModel.getLiveMedia().getValue()));
+        HubSmart.INSTANCE.getVersion().observe(getViewLifecycleOwner(), version -> {
+            updateYandexMediaState(playerBottomSheetViewModel.getLiveMedia().getValue());
+            updateYandexShuffleTint(bind != null ? bind.nowPlayingMediaControllerView.getPlayer() : null);
+        });
         updateYandexMediaState(playerBottomSheetViewModel.getLiveMedia().getValue());
+        updateYandexShuffleTint(bind.nowPlayingMediaControllerView.getPlayer());
     }
 
     private void updateYandexMediaState(@Nullable Child media) {
         if (!yandexSkin || bind == null) return;
         updateYandexContextTitle(media);
         updateYandexBanner(media);
-        updateYandexDownloadState(media);
     }
 
     private void updateYandexCoverScale(boolean playing) {
@@ -445,6 +444,7 @@ public class PlayerControllerFragment extends Fragment {
                     .scaleX(target)
                     .scaleY(target)
                     .setDuration(COVER_SCALE_DURATION_MS)
+                    .setInterpolator(new AccelerateDecelerateInterpolator())
                     .start();
         };
         if (playerMediaCoverViewPager.getWidth() == 0 || playerMediaCoverViewPager.getHeight() == 0) {
@@ -454,27 +454,27 @@ public class PlayerControllerFragment extends Fragment {
         }
     }
 
+    @Nullable
+    private String resolveYandexContextLabel(@Nullable Child media) {
+        if (media == null) return null;
+        String waveTitle = HubWave.titleFor(media.getId());
+        if (!TextUtils.isEmpty(waveTitle)) return waveTitle;
+        String context = HubPlays.INSTANCE.contextOf(media.getId());
+        if (context == null) return null;
+        if (context.startsWith(WaveSession.CONTEXT_PREFIX)) {
+            return getString(R.string.homemusic_wave_title);
+        }
+        String listTitle = HubSmart.titleFor(context);
+        if (!TextUtils.isEmpty(listTitle)) return listTitle;
+        if (context.startsWith("mix:")) return getString(R.string.homemusic_mix_title);
+        if ("liked".equals(context)) return getString(R.string.homemusic_liked_songs);
+        return null;
+    }
+
     private void updateYandexContextTitle(@Nullable Child media) {
         if (yandexPlayerContextTitle == null) return;
-        String title = getString(R.string.homemusic_player_now_playing);
-        if (media != null) {
-            String context = HubPlays.INSTANCE.contextOf(media.getId());
-            String waveTitle = HubWave.titleFor(media.getId());
-            if (!TextUtils.isEmpty(waveTitle)) {
-                title = waveTitle;
-            } else if (context != null && context.startsWith(WaveSession.CONTEXT_PREFIX)) {
-                title = getString(R.string.homemusic_wave_title);
-            } else if (context != null) {
-                String listTitle = HubSmart.titleFor(context);
-                if (!TextUtils.isEmpty(listTitle)) {
-                    title = listTitle;
-                } else if (context.startsWith("mix:")) {
-                    title = getString(R.string.homemusic_mix_title);
-                } else if ("liked".equals(context)) {
-                    title = getString(R.string.homemusic_liked_songs);
-                }
-            }
-        }
+        String title = resolveYandexContextLabel(media);
+        if (TextUtils.isEmpty(title)) title = getString(R.string.homemusic_player_now_playing);
         setTextIfChanged(yandexPlayerContextTitle, title);
     }
 
@@ -486,9 +486,9 @@ public class PlayerControllerFragment extends Fragment {
                 && HubDislikes.applies(media)
                 && HubWave.seedOf(media) != null;
         if (show) {
-            String waveTitle = HubWave.titleFor(media.getId());
-            String line1 = !TextUtils.isEmpty(waveTitle)
-                    ? waveTitle
+            String contextLabel = resolveYandexContextLabel(media);
+            String line1 = !TextUtils.isEmpty(contextLabel)
+                    ? contextLabel
                     : getString(R.string.homemusic_player_wave_banner_title);
             if (yandexPlayerBannerLine1 != null) setTextIfChanged(yandexPlayerBannerLine1, line1);
             String trackTitle = media.getTitle() != null ? media.getTitle() : "";
@@ -507,24 +507,12 @@ public class PlayerControllerFragment extends Fragment {
         ImageViewCompat.setImageTintList(yandexPlayerRepeatButton, ColorStateList.valueOf(color));
     }
 
-    private boolean isYandexTrackDownloaded(@Nullable Child media) {
-        if (media == null || HubTracks.isHub(media.getId())) return false;
-        if (Preferences.getDownloadDirectoryUri() == null) {
-            DownloaderManager tracker = DownloadUtil.getDownloadTracker(requireContext());
-            return tracker != null && tracker.isDownloaded(media.getId());
-        }
-        return ExternalAudioReader.getUri(media) != null;
-    }
-
-    private void updateYandexDownloadState(@Nullable Child media) {
-        if (!yandexSkin || yandexPlayerDownloadButton == null) return;
-        boolean downloaded = isYandexTrackDownloaded(media);
-        yandexPlayerDownloadButton.setEnabled(!downloaded);
-        yandexPlayerDownloadButton.setAlpha(downloaded ? 0.6f : 1.0f);
-        yandexPlayerDownloadButton.setImageResource(downloaded ? R.drawable.ic_done : R.drawable.ic_download);
-        yandexPlayerDownloadButton.setContentDescription(getString(downloaded
-                ? R.string.homemusic_player_downloaded
-                : R.string.homemusic_player_download));
+    private void updateYandexShuffleTint(@Nullable Player player) {
+        if (!yandexSkin || yandexPlayerShuffleButton == null) return;
+        boolean active = player != null
+                && HubSmart.mode(player) != com.eddyizm.tempus.homemusic.ShuffleMode.OFF;
+        ImageViewCompat.setImageTintList(yandexPlayerShuffleButton,
+                ColorStateList.valueOf(active ? YANDEX_ACCENT : YANDEX_INACTIVE_ICON));
     }
 
     private void renderYandexRemoteState(boolean active, @Nullable String name) {
@@ -561,30 +549,6 @@ public class PlayerControllerFragment extends Fragment {
         });
     }
 
-    private void downloadCurrentTrack() {
-        Child media = playerBottomSheetViewModel.getLiveMedia().getValue();
-        if (media == null) return;
-        if (HubTracks.isHub(media.getId())) {
-            HubTracks.download(requireContext(), media);
-            return;
-        }
-        if (isYandexTrackDownloaded(media)) {
-            updateYandexDownloadState(media);
-            return;
-        }
-        if (Preferences.getDownloadDirectoryUri() == null) {
-            DownloaderManager tracker = DownloadUtil.getDownloadTracker(requireContext());
-            if (tracker != null) {
-                tracker.download(
-                        MappingUtil.mapDownload(media),
-                        new Download(media)
-                );
-            }
-        } else {
-            ExternalAudioWriter.downloadToUserDirectory(requireContext(), media);
-        }
-    }
-
     private void openQueuePage() {
         PlayerBottomSheetFragment fragment = (PlayerBottomSheetFragment) requireActivity()
                 .getSupportFragmentManager().findFragmentByTag("PlayerBottomSheet");
@@ -604,6 +568,7 @@ public class PlayerControllerFragment extends Fragment {
         playerMediaCoverViewPager = bind.getRoot().findViewById(R.id.player_media_cover_view_pager);
         buttonFavorite = bind.getRoot().findViewById(R.id.button_favorite);
         HubTracks.observeHeart(buttonFavorite, () -> playerBottomSheetViewModel.getLiveMedia().getValue());
+        if (yandexSkin) YandexHeart.applyYandexHeartToggle(buttonFavorite, yandexBackgroundColor);
         playerOverflowButton = bind.getRoot().findViewById(R.id.player_overflow_button);
         playerMediaTitleLabel = bind.getRoot().findViewById(R.id.player_media_title_label);
         playerArtistNameLabel = bind.getRoot().findViewById(R.id.player_artist_name_label);
@@ -704,6 +669,7 @@ public class PlayerControllerFragment extends Fragment {
                 if (yandexSkin) {
                     updateYandexCoverScale(mediaBrowser.isPlaying());
                     updateYandexRepeatTint(mediaBrowser.getRepeatMode());
+                    updateYandexShuffleTint(mediaBrowser);
                     updateYandexMediaState(playerBottomSheetViewModel.getLiveMedia().getValue());
                 }
             }
@@ -733,12 +699,14 @@ public class PlayerControllerFragment extends Fragment {
             @Override
             public void onShuffleModeEnabledChanged(boolean shuffleModeEnabled) {
                 Preferences.setShuffleModeEnabled(shuffleModeEnabled);
+                updateYandexShuffleTint(mediaBrowser);
             }
 
             @Override
             public void onEvents(@NonNull Player player, @NonNull Player.Events events) {
                 // Media3 has drawn its own shuffle button by now: the smart shuffle's image goes on top
                 if (bind != null) HubSmartUi.refreshShuffle(bind.getRoot(), player);
+                updateYandexShuffleTint(player);
             }
 
             @Override
@@ -1094,6 +1062,7 @@ public class PlayerControllerFragment extends Fragment {
         if (bind == null || com.eddyizm.tempus.lan.LanRemoteSession.isActive()) return;
         initPlaybackSpeedButton(mediaBrowser);
         updateYandexRepeatTint(mediaBrowser.getRepeatMode());
+        updateYandexShuffleTint(mediaBrowser);
         updateYandexCoverScale(mediaBrowser.isPlaying());
 
         if (mediaBrowser.getMediaMetadata().extras != null) {
@@ -1124,7 +1093,7 @@ public class PlayerControllerFragment extends Fragment {
                     break;
                 case Constants.MEDIA_TYPE_MUSIC:
                 default:
-                    bind.nowPlayingMediaControllerView.setShowShuffleButton(!yandexSkin);
+                    bind.nowPlayingMediaControllerView.setShowShuffleButton(true);
                     bind.nowPlayingMediaControllerView.setShowRewindButton(false);
                     bind.nowPlayingMediaControllerView.setShowPreviousButton(true);
                     bind.nowPlayingMediaControllerView.setShowNextButton(true);

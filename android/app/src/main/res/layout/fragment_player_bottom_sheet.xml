@@ -8,9 +8,8 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <include
-        android:id="@+id/player_header_layout"
-        layout="@layout/player_header_bottom_sheet"
+    <FrameLayout
+        android:id="@+id/player_header_container"
         android:layout_width="match_parent"
         android:layout_height="@dimen/bottom_sheet_peek_height" />
 </FrameLayout>

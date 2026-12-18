@@ -2,6 +2,7 @@ package com.eddyizm.tempus.service
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -25,6 +26,7 @@ import com.eddyizm.tempus.R
 import com.eddyizm.tempus.homemusic.HubDislikes
 import com.eddyizm.tempus.homemusic.HubPlays
 import com.eddyizm.tempus.homemusic.HubTracks
+import com.eddyizm.tempus.homemusic.heartOutlineColor
 import com.eddyizm.tempus.subsonic.base.ApiResponse
 import com.eddyizm.tempus.subsonic.models.ResponseStatus
 import com.eddyizm.tempus.util.Constants
@@ -374,12 +376,40 @@ open class BaseSessionCallback(
         return ImmutableList.copyOf(customLayout)
     }
 
+    private fun heartOnButton(): CommandButton {
+        if (Preferences.PLAYER_SKIN_YANDEX != Preferences.getPlayerSkin()) return customCommandToggleHeartOn
+        return CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+            .setDisplayName(context.getString(R.string.exo_controls_heart_on_description))
+            .setSessionCommand(SessionCommand(Constants.CUSTOM_COMMAND_TOGGLE_HEART_ON, Bundle.EMPTY))
+            .setIconResId(R.drawable.ic_yandex_heart_active)
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build()
+    }
+
+    private fun heartOffButton(): CommandButton {
+        if (Preferences.PLAYER_SKIN_YANDEX != Preferences.getPlayerSkin()) return customCommandToggleHeartOff
+        val night = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val outline = heartOutlineColor(if (night) 0xFF121212.toInt() else 0xFFFFFFFF.toInt())
+        val iconRes = if (outline == 0xFFFFFFFF.toInt()) {
+            R.drawable.ic_yandex_heart_outline_white
+        } else {
+            R.drawable.ic_yandex_heart_inactive
+        }
+        return CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+            .setDisplayName(context.getString(R.string.exo_controls_heart_off_description))
+            .setSessionCommand(SessionCommand(Constants.CUSTOM_COMMAND_TOGGLE_HEART_OFF, Bundle.EMPTY))
+            .setIconResId(iconRes)
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build()
+    }
+
     private fun getCommandButton(id: String, player: Player, isRatingPending: Boolean): CommandButton? {
         return when (id) {
             "[heartID]" -> when {
                 player.currentMediaItem == null || isRatingPending -> null
-                isCurrentItemStarred(player) -> customCommandToggleHeartOn
-                else -> customCommandToggleHeartOff
+                isCurrentItemStarred(player) -> heartOnButton()
+                else -> heartOffButton()
             }
 
             "[shuffleID]" -> if (player.shuffleModeEnabled) customCommandToggleShuffleModeOff

@@ -15,6 +15,7 @@ import androidx.lifecycle.Observer;
 import androidx.media3.common.util.UnstableApi;
 
 import com.eddyizm.tempus.homemusic.HubTracks;
+import com.eddyizm.tempus.homemusic.PlayerSkinColors;
 import com.eddyizm.tempus.interfaces.StarCallback;
 import com.eddyizm.tempus.model.Download;
 import com.eddyizm.tempus.model.LyricsCache;
@@ -64,6 +65,9 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
     private final MutableLiveData<AlbumID3> liveAlbum = new MutableLiveData<>(null);
     private final MutableLiveData<ArtistID3> liveArtist = new MutableLiveData<>(null);
     private final MutableLiveData<List<Child>> instantMix = new MutableLiveData<>(null);
+    // HomeMusic: the Yandex player derives its background from the cover art; the queue page reuses it as-is.
+    private final MutableLiveData<Integer> yandexBackgroundColor =
+            new MutableLiveData<>(PlayerSkinColors.FALLBACK_BACKGROUND);
     private final Gson gson = new Gson();
     private boolean lyricsSyncState = true;
     private LiveData<LyricsCache> cachedLyricsSource;
@@ -202,6 +206,16 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
 
     public LiveData<Child> getLiveMedia() {
         return liveMedia;
+    }
+
+    public LiveData<Integer> getYandexBackgroundColor() {
+        return yandexBackgroundColor;
+    }
+
+    public void setYandexBackgroundColor(int color) {
+        Integer current = yandexBackgroundColor.getValue();
+        if (current != null && current == color) return;
+        yandexBackgroundColor.setValue(color);
     }
 
     public void setLiveMedia(LifecycleOwner owner, String mediaType, String mediaId) {
