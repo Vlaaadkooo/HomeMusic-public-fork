@@ -9,8 +9,11 @@ import androidx.preference.PreferenceFragmentCompat
 import com.eddyizm.tempus.BuildConfig
 import com.eddyizm.tempus.R
 import com.eddyizm.tempus.database.AppDatabase
+import com.eddyizm.tempus.github.utils.UpdateUtil
 import com.eddyizm.tempus.model.Server
+import com.eddyizm.tempus.repository.SystemRepository
 import com.eddyizm.tempus.ui.activity.MainActivity
+import com.eddyizm.tempus.ui.dialog.GithubTempoUpdateDialog
 import com.eddyizm.tempus.util.Flavors
 import com.eddyizm.tempus.util.Preferences
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -61,13 +64,34 @@ object HubSettings {
         fragment.findPreference<Preference>(HubConfig.PREF_CHECK_UPDATE)?.let { pref ->
             pref.summary = fragment.getString(R.string.homemusic_settings_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
             pref.setOnPreferenceClickListener {
-                HubUpdater.check(fragment.requireActivity(), manual = true)
+                if (BuildConfig.HOMEMUSIC) {
+                    checkGithubUpdate(fragment)
+                } else {
+                    HubUpdater.check(fragment.requireActivity(), manual = true)
+                }
                 true
             }
         }
         fragment.findPreference<Preference>(HubConfig.PREF_LEAVE)?.let { bindLeave(fragment, it) }
         fragment.findPreference<Preference>(HubConfig.PREF_TEMPUS_LOGOUT)?.isVisible = false
         bindTraffic(fragment)
+    }
+
+    /** Manual update check from settings: reads the GitHub release and offers its APK for install. */
+    private fun checkGithubUpdate(fragment: PreferenceFragmentCompat) {
+        val activity = fragment.requireActivity()
+        Toast.makeText(activity, R.string.homemusic_update_checking, Toast.LENGTH_SHORT).show()
+        SystemRepository().checkTempusUpdate().observe(fragment.viewLifecycleOwner) { release ->
+            if (!fragment.isAdded) return@observe
+            val activity = fragment.requireActivity()
+            if (release == null) {
+                Toast.makeText(activity, activity.getString(R.string.homemusic_update_failed, ""), Toast.LENGTH_LONG).show()
+            } else if (!UpdateUtil.showUpdateDialog(release)) {
+                Toast.makeText(activity, activity.getString(R.string.homemusic_update_latest, BuildConfig.VERSION_NAME), Toast.LENGTH_SHORT).show()
+            } else {
+                GithubTempoUpdateDialog(release).show(fragment.parentFragmentManager, null)
+            }
+        }
     }
 
     /** The rows that change while the screen is open: re-read on every return, and when a mix run starts or ends. */

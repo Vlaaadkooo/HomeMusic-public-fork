@@ -133,6 +133,8 @@ public class SystemRepository {
                     public void onResponse(@NonNull Call<LatestRelease> call, @NonNull Response<LatestRelease> response) {
                         if (response.isSuccessful() && response.body() != null) {
                             latestRelease.postValue(response.body());
+                        } else {
+                            latestRelease.postValue(null);
                         }
                     }
 

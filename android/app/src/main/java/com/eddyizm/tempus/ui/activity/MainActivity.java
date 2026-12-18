@@ -2,6 +2,7 @@ package com.eddyizm.tempus.ui.activity;
 
 import static com.eddyizm.tempus.navigation.ManualEdgeToEdgeKt.setUpEdgeToEdge;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -30,6 +31,7 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleEventObserver;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.MediaItem;
@@ -67,6 +69,7 @@ import com.eddyizm.tempus.util.Constants;
 import com.eddyizm.tempus.util.AlbumArtistBackfill;
 import com.eddyizm.tempus.util.DownloadRepair;
 import com.eddyizm.tempus.repository.PlaylistRepository;
+import com.eddyizm.tempus.repository.SystemRepository;
 import com.eddyizm.tempus.util.ConnectionUtil;
 import com.eddyizm.tempus.util.Preferences;
 import com.eddyizm.tempus.viewmodel.MainViewModel;
@@ -76,6 +79,7 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.navigation.NavigationView;
 import com.google.common.util.concurrent.MoreExecutors;
 
+import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -196,6 +200,7 @@ public class MainActivity extends BaseActivity {
         super.onResume();
         pingServer(false);
         toggleNavigationDrawerLockOnOrientationChange();
+        com.eddyizm.tempus.github.utils.ReleaseInstaller.retryPending(this);
     }
 
     @Override
@@ -768,15 +773,33 @@ public class MainActivity extends BaseActivity {
         }
     }
 
+    // The activity an automatic update check runs for, until its dialog closes: coming back
+    // meanwhile must not stack a second dialog. Weak, so a rotation checks again. Main thread only.
+    private static WeakReference<Activity> autoCheckFor;
+
     private void checkTempusUpdate() {
-        if (BuildConfig.FLAVOR.equals("tempus") && Preferences.isGithubUpdateEnabled() && Preferences.showTempusUpdateDialog()) {
-            mainViewModel.checkTempusUpdate().observe(this, latestRelease -> {
-                if (latestRelease != null && UpdateUtil.showUpdateDialog(latestRelease)) {
-                    GithubTempoUpdateDialog dialog = new GithubTempoUpdateDialog(latestRelease);
-                    dialog.show(getSupportFragmentManager(), null);
-                }
-            });
-        }
+        if (!BuildConfig.FLAVOR.equals("tempus") && !BuildConfig.FLAVOR.equals("homemusic")) return;
+        if (!Preferences.isGithubUpdateEnabled() || !Preferences.showTempusUpdateDialog()) return;
+        Activity running = autoCheckFor != null ? autoCheckFor.get() : null;
+        if (running != null && !running.isFinishing() && !running.isDestroyed()) return;
+        autoCheckFor = new WeakReference<>(this);
+        new SystemRepository().checkTempusUpdate().observe(this, latestRelease -> {
+            if (isFinishing() || isDestroyed()) {
+                autoCheckFor = null;
+                return;
+            }
+            if (latestRelease != null && UpdateUtil.showUpdateDialog(latestRelease)) {
+                GithubTempoUpdateDialog dialog = new GithubTempoUpdateDialog(latestRelease);
+                dialog.getLifecycle().addObserver((LifecycleEventObserver) (source, event) -> {
+                    if (event == Lifecycle.Event.ON_DESTROY) {
+                        if (autoCheckFor != null && autoCheckFor.get() == this) autoCheckFor = null;
+                    }
+                });
+                dialog.show(getSupportFragmentManager(), null);
+            } else {
+                autoCheckFor = null;
+            }
+        });
     }
 
     private void checkConnectionType() {

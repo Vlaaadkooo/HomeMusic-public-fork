@@ -187,6 +187,12 @@
     <string name="github_update_dialog_positive_button">Download now</string>
     <string name="github_update_dialog_summary">There is a new version of the app available on Github.</string>
     <string name="github_update_dialog_title">Update available</string>
+    <string name="github_update_no_asset">No APK found in this release</string>
+    <string name="github_update_downloading">Downloading update</string>
+    <string name="github_update_download_failed">Download failed: %1$s</string>
+    <string name="github_update_invalid_apk">Cannot install update: %1$s</string>
+    <string name="github_update_allow_install">Allow installing unknown apps to continue</string>
+    <string name="github_update_install_failed">Cannot open installer: %1$s</string>
     <string name="home_rearrangement_dialog_negative_button">Cancel</string>
     <string name="home_rearrangement_dialog_neutral_button">Reset</string>
     <string name="home_rearrangement_dialog_positive_button">Save</string>
