@@ -226,6 +226,68 @@ class PlayEventsTest {
     private fun storeWith(n: Int) = PlayEventStore(tmp.root.resolve("q.json")).apply { (1..n).forEach { add(event(it)) } }
 
     @Test
+    fun theQueueCountsWhatWaitsAndWhatWasQuarantined() {
+        val store = storeWith(3)
+        assertEquals(3, store.pendingCount())
+        assertEquals(0, store.quarantinedCount())
+        store.quarantine(mapOf("e2" to "invalid"))
+        assertEquals(2, store.pendingCount())
+        assertEquals(1, store.quarantinedCount())
+        assertEquals(3, store.size())
+    }
+
+    @Test
+    fun pendingEventsAreSplitIntoHeartsThumbsAndListens() {
+        val store = PlayEventStore(tmp.root.resolve("kinds.json"))
+        fun add(id: String, kind: String, target: String) =
+            store.add(PlayEvent(id, PlayEvent.iso(0), kind, ndSongId = target, client = "app/test"))
+        add("l1", PlayEvent.LIKE, "s1")
+        add("l2", PlayEvent.UNLIKE, "s2")
+        add("d1", PlayEvent.DISLIKE, "s3")
+        add("d2", PlayEvent.UNDISLIKE, "s4")
+        add("p1", PlayEvent.START, "s5")
+        add("p2", "progress", "s6")
+        add("q1", PlayEvent.SKIP, "s7")
+        store.quarantine(mapOf("q1" to "invalid"))
+        assertEquals(PlayEventCounts(likes = 2, dislikes = 2, listens = 2), store.pendingCounts())
+        assertEquals(6, store.pendingCount())
+    }
+
+    @Test
+    fun pendingCountsSurviveARestartAndSkipQuarantinedEvents() {
+        val file = tmp.root.resolve("counts-restart.json")
+        val store = PlayEventStore(file)
+        fun add(id: String, kind: String, target: String) =
+            store.add(PlayEvent(id, PlayEvent.iso(0), kind, ndSongId = target, client = "app/test"))
+        add("l1", PlayEvent.LIKE, "s1")
+        add("d1", PlayEvent.DISLIKE, "s2")
+        add("p1", PlayEvent.START, "s3")
+        add("q1", PlayEvent.SKIP, "s4")
+        store.quarantine(mapOf("q1" to "invalid"))
+
+        val again = PlayEventStore(file)
+        assertEquals(PlayEventCounts(likes = 1, dislikes = 1, listens = 1), again.pendingCounts())
+        assertEquals(3, again.pendingCount())
+        assertEquals(1, again.quarantinedCount())
+        assertEquals(4, again.size())
+    }
+
+    @Test
+    fun failedBatchesAreCountedUntilTheHubTakesOne() {
+        val store = storeWith(1)
+        var outcome = PlaySender.Outcome.RETRY
+        val sender = PlaySender(store, { outcome })
+        assertEquals(0, sender.consecutiveFailures())
+        sender.flush()
+        assertEquals(1, sender.consecutiveFailures())
+        sender.flush()
+        assertEquals(2, sender.consecutiveFailures())
+        outcome = PlaySender.Outcome.SENT
+        assertNull(sender.flush())
+        assertEquals(0, sender.consecutiveFailures())
+    }
+
+    @Test
     fun everythingGoesInBatches() {
         val store = storeWith(12)
         val batches = mutableListOf<Int>()

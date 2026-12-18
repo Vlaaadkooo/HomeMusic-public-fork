@@ -125,6 +125,12 @@ internal object CatalogFavorites {
 
     fun flushNow() { start() }
 
+    /** Catalog favorite commands waiting for the Hub on the current account (read-only; the sync center). */
+    @Synchronized fun pendingCount(): Int = identity()?.let { queue.pending(it.first).size } ?: 0
+
+    /** Failed sends since the last accepted command (read-only; the sync center). */
+    fun consecutiveFailures(): Int = failures
+
     private fun drain() {
         while (true) {
             val (account) = identity() ?: return
@@ -132,9 +138,13 @@ internal object CatalogFavorites {
             val cmd = result.command
             when (result.outcome) {
                 CatalogCommandSender.Outcome.EMPTY -> { failures = 0; return }
-                CatalogCommandSender.Outcome.RETRY -> { schedule(PlaySender.retryDelay(++failures)); return }
+                CatalogCommandSender.Outcome.RETRY -> {
+                    HomeMusicSync.failed(result.error?.message ?: "Hub did not answer")
+                    schedule(PlaySender.retryDelay(++failures)); return
+                }
                 CatalogCommandSender.Outcome.ACCEPTED -> {
                     failures = 0
+                    HomeMusicSync.synced()
                     checkNotNull(cmd)
                     HomeMusic.main.post {
                         if (identity()?.first == account) {
@@ -147,6 +157,7 @@ internal object CatalogFavorites {
                 }
                 CatalogCommandSender.Outcome.REFUSED -> {
                     checkNotNull(cmd)
+                    HomeMusicSync.failed(result.error?.message ?: "Hub refused the favorite command")
                     HomeMusic.main.post {
                         if (identity()?.first == account) {
                             val current = synchronized(this) { decisions.remove(cmd.eventId) }?.failed() ?: cmd.before

@@ -99,4 +99,19 @@ class CatalogCommandQueueTest {
         assertNull(failure.get())
         assertEquals("cookie-a", used.get())
     }
+
+    @Test fun pendingCommandsAreCountedPerAccountAndSurviveRestart() {
+        var persisted: String? = null
+        fun queue() = CatalogCommandQueue({ persisted }, { persisted = it; true })
+        queue().apply {
+            add(command("a", "like", true))
+            add(command("a", "unlike", false))
+            add(command("b", "other", true))
+        }
+        val again = queue()
+        assertEquals(listOf("like", "unlike"), again.pending("a").map { it.eventId })
+        assertEquals(listOf("other"), again.pending("b").map { it.eventId })
+        assertEquals(2, again.pending("a").size)
+        assertEquals(0, again.pending("c").size)
+    }
 }

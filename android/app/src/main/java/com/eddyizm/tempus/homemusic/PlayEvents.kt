@@ -209,6 +209,11 @@ class PlayTracker(private val emit: (kind: String, track: Track, positionMs: Lon
     }
 }
 
+/** Pending outbox events as the sync center shows them: ♥, 👎 and listens (everything else counts as a listen). */
+data class PlayEventCounts(val likes: Int, val dislikes: Int, val listens: Int) {
+    val total: Int get() = likes + dislikes + listens
+}
+
 /**
  * The events not yet taken by the Hub, oldest first, in a JSON file: they outlive the process and offline days.
  * Pending events remain until the Hub acknowledges them.
@@ -249,6 +254,31 @@ class PlayEventStore(private val file: File) {
 
     @Synchronized
     fun size(): Int = load().size
+
+    /** Events still waiting for the Hub; quarantined ones are not counted. */
+    @Synchronized
+    fun pendingCount(): Int = pendingCounts().total
+
+    /** Pending events split into ♥, 👎 and listens; quarantined ones are not counted. */
+    @Synchronized
+    fun pendingCounts(): PlayEventCounts {
+        var likes = 0
+        var dislikes = 0
+        var listens = 0
+        for (event in load()) {
+            if (event.rejected != null) continue
+            when (event.kind) {
+                PlayEvent.LIKE, PlayEvent.UNLIKE -> likes++
+                PlayEvent.DISLIKE, PlayEvent.UNDISLIKE -> dislikes++
+                else -> listens++
+            }
+        }
+        return PlayEventCounts(likes, dislikes, listens)
+    }
+
+    /** Events the Hub refused; they stay in the file but are never sent again. */
+    @Synchronized
+    fun quarantinedCount(): Int = load().count { it.rejected != null }
 
     @Synchronized
     fun remove(sent: Collection<PlayEvent>) {
@@ -447,7 +477,7 @@ class DislikeMarkStore(private val file: File) {
 }
 
 /** Writes [text] to [file] through fsync and rename, so a crash leaves either the old or the new content. */
-private fun writeAtomically(file: File, text: String, failure: String) {
+internal fun writeAtomically(file: File, text: String, failure: String) {
     file.parentFile?.let { check(it.exists() || it.mkdirs()) }
     val tmp = File(file.path + ".tmp")
     tmp.outputStream().use { out ->
@@ -545,6 +575,10 @@ class PlaySender(
             }
         }
     }
+
+    /** Failed batches since the last accepted one (read-only; the sync center). */
+    @Synchronized
+    fun consecutiveFailures(): Int = failures
 
     /** The server is back and stable: the next try is not held back by an earlier failure. */
     @Synchronized

@@ -271,6 +271,28 @@
     <string name="homemusic_disliked_empty">Пока ничего нет</string>
     <string name="homemusic_disliked_remove">Убрать из «Не нравится»</string>
     <string name="homemusic_settings_disliked_summary">Треки, которые не попадают в миксы и волну</string>
+
+    <!-- «Синхронизация» (sync center): what waits for the Hub, the last result, manual send -->
+    <string name="homemusic_sync_center">Синхронизация</string>
+    <string name="homemusic_sync_center_summary">Очередь прослушиваний, отметок и избранного</string>
+    <string name="homemusic_sync_center_hint">Что ещё не дошло до Хаба. «Отправить сейчас» пробует отправить очередь сразу.</string>
+    <string name="homemusic_sync_center_queue">Ожидают отправки</string>
+    <string name="homemusic_sync_center_likes">♥ Нравится</string>
+    <string name="homemusic_sync_center_dislikes">👎 Не нравится</string>
+    <string name="homemusic_sync_center_listens">Прослушивания</string>
+    <string name="homemusic_sync_center_catalog_count">В очереди избранного каталога: %1$d</string>
+    <string name="homemusic_sync_center_state">Состояние</string>
+    <string name="homemusic_sync_center_last_sync">Последняя синхронизация</string>
+    <string name="homemusic_sync_center_never_synced">Ещё не синхронизировано</string>
+    <string name="homemusic_sync_center_errors">Ошибки</string>
+    <string name="homemusic_sync_center_no_errors">Ошибок нет</string>
+    <string name="homemusic_sync_center_last_error">%1$s (%2$s)</string>
+    <string name="homemusic_sync_center_last_error_plain">%1$s</string>
+    <string name="homemusic_sync_center_failures">Неудачных попыток: %1$d</string>
+    <string name="homemusic_sync_center_quarantined">Отклонено Хабом: %1$d</string>
+    <string name="homemusic_sync_center_send_now">Отправить сейчас</string>
+    <string name="homemusic_sync_center_failed">Не удалось отправить: %1$s</string>
+    <string name="homemusic_sync_center_unreadable">Не удалось прочитать состояние синхронизации</string>
     <!-- the cover pager, the next track while continuous play gets it (QueueAhead) -->
     <string name="homemusic_player_next_loading">Подбираем следующую песню…</string>
 

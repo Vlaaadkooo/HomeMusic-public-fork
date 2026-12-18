@@ -172,12 +172,20 @@
         <action
             android:id="@+id/action_settingsFragment_to_dislikedSongsFragment"
             app:destination="@id/dislikedSongsFragment" />
+        <action
+            android:id="@+id/action_settingsFragment_to_syncCenterFragment"
+            app:destination="@id/syncCenterFragment" />
     </fragment>
     <fragment
         android:id="@+id/dislikedSongsFragment"
         android:name="com.eddyizm.tempus.homemusic.DislikedSongsFragment"
         android:label="DislikedSongsFragment"
         tools:layout="@layout/fragment_disliked_songs" />
+    <fragment
+        android:id="@+id/syncCenterFragment"
+        android:name="com.eddyizm.tempus.homemusic.SyncCenterFragment"
+        android:label="SyncCenterFragment"
+        tools:layout="@layout/fragment_sync_center" />
     <fragment
         android:id="@+id/searchFragment"
         android:name="com.eddyizm.tempus.ui.fragment.SearchFragment"

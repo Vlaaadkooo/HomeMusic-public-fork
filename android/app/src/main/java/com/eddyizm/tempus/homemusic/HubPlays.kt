@@ -211,6 +211,22 @@ object HubPlays {
         worker.submit { flush() }.get()
     }
 
+    /** Listening events not yet taken by the Hub (read-only; the sync center). */
+    @JvmStatic
+    fun pendingEventCount(): Int = store.pendingCount()
+
+    /** Pending events split into ♥, 👎 and listens (read-only; the sync center). */
+    @JvmStatic
+    fun pendingEventCounts(): PlayEventCounts = store.pendingCounts()
+
+    /** Events the Hub refused; they stay aside and are not sent again (read-only; the sync center). */
+    @JvmStatic
+    fun quarantinedEventCount(): Int = store.quarantinedCount()
+
+    /** Failed batches since the last accepted one (read-only; the sync center). */
+    @JvmStatic
+    fun consecutiveFailures(): Int = sender.consecutiveFailures()
+
     private fun schedule(delayMs: Long) {
         next?.cancel(false)
         next = worker.schedule({ flush() }, delayMs, TimeUnit.MILLISECONDS)
@@ -223,6 +239,7 @@ object HubPlays {
             sender.flush()
         } catch (e: Exception) {
             Log.w(TAG, "flush", e)
+            HomeMusicSync.failed(e.message ?: e.javaClass.simpleName)
             PlaySender.FIRST_RETRY_MS
         }
         if (delay != null) schedule(delay)
@@ -243,9 +260,14 @@ object HubPlays {
             Log.w(TAG, "Hub rejected ${reasons.size} of ${events.size}; quarantined")
             store.quarantine(reasons)
             store.remove(events.filter { it.eventId !in reasons })
+            HomeMusicSync.failed("Hub rejected ${reasons.size} of ${events.size} events")
             PlaySender.Outcome.PARTIAL
-        } else PlaySender.Outcome.SENT
+        } else {
+            HomeMusicSync.synced()
+            PlaySender.Outcome.SENT
+        }
     } catch (e: HubException) {
+        HomeMusicSync.failed(e.message ?: "Hub error ${e.code}")
         when (e.code) {
             404 -> PlaySender.Outcome.NO_ENDPOINT
             413 -> { Log.w(TAG, "play event batch too large; splitting or retaining single event"); PlaySender.Outcome.TOO_LARGE }
@@ -256,6 +278,7 @@ object HubPlays {
         }
     } catch (e: IOException) {
         HubClient.invalidate()
+        HomeMusicSync.failed(e.message ?: "Hub unreachable")
         PlaySender.Outcome.RETRY
     }
 
