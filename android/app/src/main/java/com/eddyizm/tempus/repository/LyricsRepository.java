@@ -2,9 +2,11 @@ package com.eddyizm.tempus.repository;
 
 import androidx.lifecycle.LiveData;
 
+import com.eddyizm.tempus.App;
 import com.eddyizm.tempus.database.AppDatabase;
 import com.eddyizm.tempus.database.dao.LyricsDao;
 import com.eddyizm.tempus.model.LyricsCache;
+import com.eddyizm.tempus.util.OfflinePackageStore;
 
 public class LyricsRepository {
     private final LyricsDao lyricsDao = AppDatabase.getInstance().lyricsDao();
@@ -53,6 +55,9 @@ public class LyricsRepository {
         @Override
         public void run() {
             lyricsCache = lyricsDao.getOne(songId);
+            if (lyricsCache == null) {
+                lyricsCache = OfflinePackageStore.readLyrics(App.getContext(), songId);
+            }
         }
 
         public LyricsCache getLyrics() {
@@ -72,6 +77,7 @@ public class LyricsRepository {
         @Override
         public void run() {
             lyricsDao.insert(lyricsCache);
+            OfflinePackageStore.writeAsync(App.getContext(), lyricsCache.getSongId());
         }
     }
 
@@ -87,6 +93,7 @@ public class LyricsRepository {
         @Override
         public void run() {
             lyricsDao.delete(songId);
+            OfflinePackageStore.writeAsync(App.getContext(), songId);
         }
     }
 }

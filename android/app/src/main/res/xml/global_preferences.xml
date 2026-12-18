@@ -77,6 +77,18 @@
             android:key="homemusic_traffic_stats"
             android:title="@string/homemusic_settings_traffic" />
 
+        <ListPreference
+            app:defaultValue="512"
+            app:dialogTitle="@string/homemusic_settings_offline_storage"
+            app:entries="@array/homemusic_offline_storage_titles"
+            app:entryValues="@array/homemusic_offline_storage_values"
+            app:key="homemusic_offline_storage_limit"
+            app:title="@string/homemusic_settings_offline_storage" />
+
+        <Preference
+            app:key="homemusic_offline_clear"
+            app:title="@string/homemusic_settings_offline_clear" />
+
         <Preference
             android:key="homemusic_check_update"
             android:title="@string/homemusic_settings_check_update" />

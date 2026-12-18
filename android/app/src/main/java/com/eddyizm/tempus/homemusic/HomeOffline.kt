@@ -24,7 +24,7 @@ import com.eddyizm.tempus.subsonic.models.MusicFolder
 import com.eddyizm.tempus.subsonic.utils.CacheUtil
 import com.eddyizm.tempus.util.DownloadUtil
 import com.eddyizm.tempus.util.ExternalAudioReader
-import com.eddyizm.tempus.util.OfflineCoverArt
+import com.eddyizm.tempus.util.OfflinePackageStore
 import com.eddyizm.tempus.util.Preferences
 import com.google.gson.reflect.TypeToken
 import java.util.Locale
@@ -210,9 +210,7 @@ object HomeOffline {
     /** A downloaded track's saved cover when its file is on the phone, else the server cover id. */
     private fun localCoverOf(song: Child): String? {
         if (song !is StoredDownload) return null
-        val localId = song.offlineCoverId
-        if (localId.isNullOrBlank()) return null
-        return localId.takeIf { OfflineCoverArt.hasLocalCover(App.getContext(), it) }
+        return OfflinePackageStore.bestLocalCoverId(App.getContext(), song)
     }
 
     private fun localCoverOf(songs: List<Child>): String? =

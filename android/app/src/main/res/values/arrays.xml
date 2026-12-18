@@ -63,6 +63,25 @@
         <item>4096</item>
     </string-array>
 
+    <string-array name="homemusic_offline_storage_titles">
+        <item>64 МБ</item>
+        <item>128 МБ</item>
+        <item>256 МБ</item>
+        <item>512 МБ</item>
+        <item>1 ГБ</item>
+        <item>2 ГБ</item>
+        <item>Без лимита</item>
+    </string-array>
+    <string-array name="homemusic_offline_storage_values">
+        <item>64</item>
+        <item>128</item>
+        <item>256</item>
+        <item>512</item>
+        <item>1024</item>
+        <item>2048</item>
+        <item>0</item>
+    </string-array>
+
     <string-array name="max_bitrate_wifi_list_titles">
         <item>Original</item>
         <item>32 kbps</item>

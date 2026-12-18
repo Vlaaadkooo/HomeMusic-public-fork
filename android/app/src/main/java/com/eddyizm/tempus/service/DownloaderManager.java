@@ -23,7 +23,10 @@ import com.eddyizm.tempus.repository.DownloadRepository;
 import com.eddyizm.tempus.util.DownloadUtil;
 import com.eddyizm.tempus.util.MusicUtil;
 import com.eddyizm.tempus.util.OfflineCoverArt;
+import com.eddyizm.tempus.util.OfflineLyricsFetcher;
+import com.eddyizm.tempus.util.OfflinePackageStore;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -180,8 +183,12 @@ public class DownloaderManager {
         updateDatabase(download.request.id);
         downloads.put(download.request.id, download);
         requested.remove(download.request.id);
-        // A finished manual album or automatic MixOffline track: warm its cover offline.
+        // A finished manual album or automatic MixOffline track: write the offline package and
+        // warm its cover offline. The prefetch re-writes the package once the cover is stored.
         OfflineCoverArt.prefetchForDownload(App.getContext(), download.request.id);
+        OfflinePackageStore.writeAsync(App.getContext(), download.request.id);
+        File downloadedFile = DownloadUtil.getDownloadedFile(App.getContext(), download.request);
+        OfflineLyricsFetcher.fetchAsync(App.getContext(), download.request.id, downloadedFile);
     }
 
     public static void removeRequestDownload(Download download) {

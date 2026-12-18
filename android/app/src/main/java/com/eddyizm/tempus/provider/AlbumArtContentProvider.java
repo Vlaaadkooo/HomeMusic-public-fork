@@ -20,6 +20,7 @@ import com.eddyizm.tempus.glide.CustomGlideRequest;
 import com.eddyizm.tempus.homemusic.HomeServerStatus;
 import com.eddyizm.tempus.util.ExternalAudioArtwork;
 import com.eddyizm.tempus.util.OfflineCoverArt;
+import com.eddyizm.tempus.util.OfflinePackageStore;
 import com.eddyizm.tempus.util.Preferences;
 import com.eddyizm.tempus.util.RadioCoverArtDownloader;
 
@@ -73,6 +74,9 @@ public class AlbumArtContentProvider extends ContentProvider {
         } else if (albumId != null && albumId.startsWith(OfflineCoverArt.LOCAL_PREFIX)) {
             // Cover saved alongside a downloaded track, served app-privately like embedded art.
             localFile = OfflineCoverArt.getLocalCoverFile(context, albumId);
+        } else if (albumId != null && albumId.startsWith(OfflinePackageStore.LOCAL_COVER_PREFIX)) {
+            // Cover stored inside the track's offline package.
+            localFile = OfflinePackageStore.getLocalCoverFile(context, albumId);
         } else if (albumId != null && albumId.startsWith("ir_")) {
             String encodedUrl = albumId.substring("ir_".length());
             String decodedUrl = new String(Base64.decode(encodedUrl, Base64.URL_SAFE | Base64.NO_WRAP));
@@ -82,7 +86,8 @@ public class AlbumArtContentProvider extends ContentProvider {
         }
 
         if (albumId != null && (albumId.startsWith("rl_") || albumId.startsWith("ea_")
-                || albumId.startsWith(OfflineCoverArt.LOCAL_PREFIX))) {
+                || albumId.startsWith(OfflineCoverArt.LOCAL_PREFIX)
+                || albumId.startsWith(OfflinePackageStore.LOCAL_COVER_PREFIX))) {
             // A file that is on disk is returned as its own read-only descriptor. It can be seeked,
             // which Glide needs (BitmapFactory.decodeFileDescriptor seeks) and a pipe is not
             // (ESPIPE, then a failed load and a retry); cross-process clients read the same file

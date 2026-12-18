@@ -18,6 +18,9 @@ public interface ChronologyDao {
     @Query("SELECT * FROM chronology WHERE timestamp >= :endDate AND timestamp < :startDate AND server == :server GROUP BY id ORDER BY COUNT(id) DESC LIMIT 20")
     LiveData<List<Chronology>> getAllFrom(long startDate, long endDate, String server);
 
+    @Query("SELECT MAX(timestamp) FROM chronology WHERE id = :id")
+    Long getLastPlayedTimestamp(String id);
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     void insert(Chronology chronologyObject);
 }

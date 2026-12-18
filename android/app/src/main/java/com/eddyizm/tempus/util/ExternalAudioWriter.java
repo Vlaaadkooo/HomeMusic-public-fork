@@ -382,6 +382,8 @@ public class ExternalAudioWriter {
                     child.getCoverArtId(),
                     fileUri);
         }
+        OfflinePackageStore.writeAsync(com.eddyizm.tempus.App.getContext(), child.getId());
+        OfflineLyricsFetcher.fetchAsync(com.eddyizm.tempus.App.getContext(), child, fileUri);
         CustomGlideRequest.prefetchCover(com.eddyizm.tempus.App.getContext(), child.getCoverArtId());
     }   
 

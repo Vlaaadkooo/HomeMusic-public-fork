@@ -102,8 +102,8 @@ public class MappingUtil {
             Uri artworkUri = null;
 
             if (downloaded != null) {
-                String localCoverId = downloaded.getOfflineCoverId();
-                if (OfflineCoverArt.hasLocalCover(App.getContext(), localCoverId)) {
+                String localCoverId = OfflinePackageStore.bestLocalCoverId(App.getContext(), downloaded);
+                if (localCoverId != null) {
                     coverArtId = localCoverId;
                     artworkUri = AlbumArtContentProvider.contentUri(localCoverId);
                 }
@@ -289,10 +289,10 @@ public class MappingUtil {
         String coverArtId = media.getCoverArtId();
         Uri artworkUri = null;
         if (media instanceof Download) {
-            String offlineCoverId = ((Download) media).getOfflineCoverId();
-            if (OfflineCoverArt.hasLocalCover(App.getContext(), offlineCoverId)) {
-                coverArtId = offlineCoverId;
-                artworkUri = AlbumArtContentProvider.contentUri(offlineCoverId);
+            String localCoverId = OfflinePackageStore.bestLocalCoverId(App.getContext(), (Download) media);
+            if (localCoverId != null) {
+                coverArtId = localCoverId;
+                artworkUri = AlbumArtContentProvider.contentUri(localCoverId);
             }
         }
         if (artworkUri == null && coverArtId != null) {

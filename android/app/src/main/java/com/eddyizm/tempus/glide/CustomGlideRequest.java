@@ -25,6 +25,7 @@ import com.eddyizm.tempus.homemusic.HomeServerStatus;
 import com.eddyizm.tempus.homemusic.HubTracks;
 import com.eddyizm.tempus.provider.AlbumArtContentProvider;
 import com.eddyizm.tempus.util.OfflineCoverArt;
+import com.eddyizm.tempus.util.OfflinePackageStore;
 import com.eddyizm.tempus.util.Preferences;
 import com.eddyizm.tempus.util.Util;
 import com.google.android.material.elevation.SurfaceColors;
@@ -108,7 +109,8 @@ public class CustomGlideRequest {
     }
 
     public static String createUrl(String item, int size) {
-        if (item != null && (item.startsWith("ea_") || item.startsWith(OfflineCoverArt.LOCAL_PREFIX))) {
+        if (item != null && (item.startsWith("ea_") || item.startsWith(OfflineCoverArt.LOCAL_PREFIX)
+                || item.startsWith(OfflinePackageStore.LOCAL_COVER_PREFIX))) {
             return AlbumArtContentProvider.contentUri(item).toString();
         }
 
@@ -203,6 +205,9 @@ public class CustomGlideRequest {
     /** Covers saved alongside downloads (`oc_`) are local files too. */
     private static final String OFFLINE_ARTWORK_URI_PREFIX =
             AlbumArtContentProvider.contentUri(OfflineCoverArt.LOCAL_PREFIX).toString();
+    /** Covers stored in an offline package (`op_`) are local files too. */
+    private static final String PACKAGE_ARTWORK_URI_PREFIX =
+            AlbumArtContentProvider.contentUri(OfflinePackageStore.LOCAL_COVER_PREFIX).toString();
 
     /**
      * Data saving, forced offline and effective offline (the server does not answer) take a cover from
@@ -217,7 +222,8 @@ public class CustomGlideRequest {
         }
         return url == null
                 || (!url.startsWith(LOCAL_ARTWORK_URI_PREFIX)
-                    && !url.startsWith(OFFLINE_ARTWORK_URI_PREFIX));
+                    && !url.startsWith(OFFLINE_ARTWORK_URI_PREFIX)
+                    && !url.startsWith(PACKAGE_ARTWORK_URI_PREFIX));
     }
 
     public static class Builder {

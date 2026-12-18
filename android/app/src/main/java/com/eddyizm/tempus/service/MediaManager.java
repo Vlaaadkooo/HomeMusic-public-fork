@@ -20,7 +20,9 @@ import androidx.media3.session.MediaBrowser;
 import androidx.media3.session.SessionCommand;
 import androidx.media3.session.SessionResult;
 
+import com.eddyizm.tempus.App;
 import com.eddyizm.tempus.database.dao.QueueDao;
+import com.eddyizm.tempus.util.OfflinePackageStore;
 import com.eddyizm.tempus.homemusic.HubPlays;
 import com.eddyizm.tempus.homemusic.HubTracks;
 import com.eddyizm.tempus.homemusic.QueueAhead;
@@ -614,7 +616,10 @@ public class MediaManager {
     public static void setLastPlayedTimestamp(MediaItem mediaItem) {
         if (mediaItem == null) return;
         final String mediaId = mediaItem.mediaId;
-        backgroundExecutor.execute(() -> getQueueRepository().setLastPlayedTimestamp(mediaId));
+        backgroundExecutor.execute(() -> {
+            getQueueRepository().setLastPlayedTimestamp(mediaId);
+            OfflinePackageStore.markPlayed(App.getContext(), mediaId);
+        });
     }
 
     public static void setResumePoint(MediaItem mediaItem, long ms) {
@@ -678,6 +683,10 @@ public class MediaManager {
     }
 
     public static void scrobble(MediaItem mediaItem, boolean submission) {
+        if (mediaItem != null && !submission) {
+            // A play started: keep its offline package fresh for LRU eviction.
+            OfflinePackageStore.markPlayedAsync(App.getContext(), mediaItem.mediaId);
+        }
         // Hub catalog tracks are not in Navidrome (yet): nothing to scrobble.
         if (mediaItem != null && HubTracks.isHub(mediaItem.mediaId)) return;
         if (mediaItem != null && mediaItem.mediaMetadata.extras != null && Preferences.isScrobblingEnabled()) {

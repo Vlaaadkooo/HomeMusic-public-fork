@@ -71,6 +71,9 @@ public interface DownloadDao {
     @Query("SELECT offline_cover_id FROM download WHERE id = :id")
     String getOfflineCoverId(String id);
 
+    @Query("SELECT id FROM download WHERE download_uri = :uri")
+    List<String> getIdsByDownloadUri(String uri);
+
     @Query("SELECT DISTINCT offline_cover_id FROM download WHERE download_uri = :uri AND offline_cover_id IS NOT NULL AND offline_cover_id != ''")
     List<String> getOfflineCoverIdsByDownloadUri(String uri);
 

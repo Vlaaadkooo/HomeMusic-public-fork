@@ -160,7 +160,9 @@ public final class OfflineCoverArt {
             if (!repository.updateOfflineCoverId(downloadId, localId)) {
                 // The row was removed while the cover was fetched; drop an unused file.
                 repository.deleteOfflineCoverIfUnused(localId);
+                return;
             }
+            OfflinePackageStore.writeAsync(appContext, downloadId);
         });
     }
 
@@ -181,6 +183,7 @@ public final class OfflineCoverArt {
                     String localId = ensureCoverSync(appContext, coverArtId, downloadId, null);
                     if (localId != null) repository.updateOfflineCoverId(downloadId, localId);
                 }
+                OfflinePackageStore.writeAsync(appContext, downloadId);
                 CustomGlideRequest.prefetchCover(appContext, coverArtId);
             } catch (Exception e) {
                 Log.w(TAG, "Failed to prefetch cover for download " + downloadId, e);

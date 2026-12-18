@@ -16,6 +16,7 @@ import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.datasource.cache.Cache;
 import androidx.media3.datasource.cache.CacheDataSource;
+import androidx.media3.datasource.cache.CacheSpan;
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
 import androidx.media3.datasource.cache.NoOpCacheEvictor;
 import androidx.media3.datasource.cache.SimpleCache;
@@ -23,6 +24,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.RenderersFactory;
 import androidx.media3.exoplayer.offline.DownloadManager;
 import androidx.media3.exoplayer.offline.DownloadNotificationHelper;
+import androidx.media3.exoplayer.offline.DownloadRequest;
 import androidx.media3.exoplayer.scheduler.Requirements;
 
 import com.eddyizm.tempus.homemusic.HubTracks;
@@ -33,6 +35,7 @@ import com.eddyizm.tempus.subsonic.models.Child;
 
 import java.io.File;
 import java.net.CookieHandler;
+import java.util.NavigableSet;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.util.ArrayList;
@@ -183,6 +186,29 @@ public final class DownloadUtil {
         }
 
         return downloadCache;
+    }
+
+    /**
+     * The cached file of a finished Media3 download, for reading its embedded tags offline.
+     * Returns null when the cache has no complete span starting at the beginning.
+     */
+    public static synchronized File getDownloadedFile(Context context, DownloadRequest request) {
+        if (context == null || request == null) return null;
+        try {
+            String key = request.customCacheKey != null
+                    ? request.customCacheKey
+                    : (request.uri != null ? request.uri.toString() : null);
+            if (key == null) return null;
+            NavigableSet<CacheSpan> spans = getDownloadCache(context).getCachedSpans(key);
+            if (spans == null) return null;
+            for (CacheSpan span : spans) {
+                if (span.isCached && span.position == 0 && span.file != null && span.file.isFile()) {
+                    return span.file;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     private static synchronized SimpleCache getStreamingCache(Context context) {

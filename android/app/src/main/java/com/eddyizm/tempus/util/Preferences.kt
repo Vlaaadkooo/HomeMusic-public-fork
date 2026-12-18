@@ -29,6 +29,9 @@ object Preferences {
     private const val OPEN_SUBSONIC = "open_subsonic"
     private const val OPEN_SUBSONIC_EXTENSIONS = "open_subsonic_extensions"
     private const val LOCAL_ADDRESS = "local_address"
+    /** Max bytes of offline packages before the oldest-played ones are evicted; 0 means no limit. */
+    const val OFFLINE_STORAGE_LIMIT = "homemusic_offline_storage_limit"
+    const val DEFAULT_OFFLINE_STORAGE_LIMIT_MB = 512
     /** The Navidrome address in the home (LAN) network, typed in the HomeMusic settings; the key is the settings' one. */
     const val LAN_ADDRESS = "homemusic_music_lan"
     /** The Navidrome address on Tailscale (100.64/10), typed in the HomeMusic settings; the key is the settings' one. */
@@ -909,6 +912,26 @@ object Preferences {
                 streamingCachePreference.toString()
         ).apply()
     }
+
+    /** HomeMusic: max offline package storage in MiB; 0 disables the limit. */
+    @JvmStatic
+    fun getOfflineStorageLimitMb(): Int {
+        return App.getInstance().preferences
+            .getString(OFFLINE_STORAGE_LIMIT, DEFAULT_OFFLINE_STORAGE_LIMIT_MB.toString())
+            ?.toIntOrNull()
+            ?.coerceAtLeast(0)
+            ?: DEFAULT_OFFLINE_STORAGE_LIMIT_MB
+    }
+
+    @JvmStatic
+    fun setOfflineStorageLimitMb(limitMb: Int) {
+        App.getInstance().preferences.edit()
+            .putString(OFFLINE_STORAGE_LIMIT, limitMb.coerceAtLeast(0).toString())
+            .apply()
+    }
+
+    @JvmStatic
+    fun getOfflineStorageLimitBytes(): Long = getOfflineStorageLimitMb() * 1024L * 1024L
 
     @JvmStatic
     fun getDownloadStoragePreference(): Int {

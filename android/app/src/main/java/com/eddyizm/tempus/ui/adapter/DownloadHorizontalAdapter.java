@@ -22,7 +22,7 @@ import com.eddyizm.tempus.model.DownloadStack;
 import com.eddyizm.tempus.subsonic.models.Child;
 import com.eddyizm.tempus.util.Constants;
 import com.eddyizm.tempus.util.MusicUtil;
-import com.eddyizm.tempus.util.OfflineCoverArt;
+import com.eddyizm.tempus.util.OfflinePackageStore;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -147,8 +147,8 @@ public class DownloadHorizontalAdapter extends RecyclerView.Adapter<DownloadHori
 
     private static String coverArtId(Context context, Child song) {
         if (song instanceof Download) {
-            String offlineCoverId = ((Download) song).getOfflineCoverId();
-            if (OfflineCoverArt.hasLocalCover(context, offlineCoverId)) return offlineCoverId;
+            String localCoverId = OfflinePackageStore.bestLocalCoverId(context, (Download) song);
+            if (localCoverId != null) return localCoverId;
         }
         return song.getCoverArtId();
     }

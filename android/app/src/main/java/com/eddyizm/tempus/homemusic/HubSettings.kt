@@ -4,6 +4,7 @@ import android.text.InputType
 import android.util.Log
 import android.widget.Toast
 import androidx.preference.EditTextPreference
+import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import com.eddyizm.tempus.BuildConfig
@@ -15,6 +16,7 @@ import com.eddyizm.tempus.repository.SystemRepository
 import com.eddyizm.tempus.ui.activity.MainActivity
 import com.eddyizm.tempus.ui.dialog.GithubTempoUpdateDialog
 import com.eddyizm.tempus.util.Flavors
+import com.eddyizm.tempus.util.OfflinePackageStore
 import com.eddyizm.tempus.util.Preferences
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -75,6 +77,7 @@ object HubSettings {
         fragment.findPreference<Preference>(HubConfig.PREF_LEAVE)?.let { bindLeave(fragment, it) }
         fragment.findPreference<Preference>(HubConfig.PREF_TEMPUS_LOGOUT)?.isVisible = false
         bindTraffic(fragment)
+        bindOfflinePackages(fragment)
     }
 
     /** Manual update check from settings: reads the GitHub release and offers its APK for install. */
@@ -100,6 +103,7 @@ object HubSettings {
         if (!HubConfig.isEnabled()) return
         renderOffline(fragment)
         renderMix(fragment)
+        renderOfflinePackages(fragment)
         refreshAddresses(fragment)
     }
 
@@ -217,6 +221,67 @@ object HubSettings {
                 }
                 fragment.findPreference<Preference>(HubConfig.PREF_MIX_CLEAR)?.isEnabled = count > 0 && !running
                 fragment.findPreference<Preference>(HubConfig.PREF_MIX_REFRESH)?.isEnabled = MixOffline.enabled() && !running
+            }
+        }
+    }
+
+    /** «Лимит офлайн-данных» and «Очистить офлайн-данные»: package budget, usage and manual cleanup. */
+    private fun bindOfflinePackages(fragment: PreferenceFragmentCompat) {
+        fragment.findPreference<ListPreference>(Preferences.OFFLINE_STORAGE_LIMIT)?.let { pref ->
+            pref.setOnPreferenceChangeListener { _, value ->
+                val context = fragment.requireContext().applicationContext
+                val mb = (value as? String)?.toIntOrNull()
+                    ?: Preferences.DEFAULT_OFFLINE_STORAGE_LIMIT_MB
+                HomeMusic.io.execute {
+                    runCatching { OfflinePackageStore.evictToLimit(context, mb.coerceAtLeast(0) * 1024L * 1024L) }
+                        .onFailure { Log.w(TAG, "Cannot apply offline package limit", it) }
+                    HomeMusic.main.post { renderOfflinePackages(fragment) }
+                }
+                true
+            }
+        }
+        fragment.findPreference<Preference>(HubConfig.PREF_OFFLINE_CLEAR)?.setOnPreferenceClickListener {
+            val context = fragment.requireContext().applicationContext
+            MaterialAlertDialogBuilder(fragment.requireContext())
+                .setTitle(R.string.homemusic_settings_offline_clear_title)
+                .setMessage(R.string.homemusic_settings_offline_clear_message)
+                .setPositiveButton(R.string.homemusic_settings_offline_clear_ok) { _, _ ->
+                    HomeMusic.io.execute {
+                        runCatching { OfflinePackageStore.eraseAll(context) }
+                            .onFailure { Log.w(TAG, "Cannot clear offline packages", it) }
+                        HomeMusic.main.post { renderOfflinePackages(fragment) }
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            true
+        }
+    }
+
+    private fun renderOfflinePackages(fragment: PreferenceFragmentCompat) {
+        if (!fragment.isAdded) return
+        val limitPref = fragment.findPreference<ListPreference>(Preferences.OFFLINE_STORAGE_LIMIT) ?: return
+        val clearPref = fragment.findPreference<Preference>(HubConfig.PREF_OFFLINE_CLEAR)
+        val context = fragment.requireContext().applicationContext
+        HomeMusic.io.execute {
+            val count = runCatching { OfflinePackageStore.count(context) }.getOrDefault(0)
+            val bytes = runCatching { OfflinePackageStore.totalSize(context) }.getOrDefault(0L)
+            HomeMusic.main.post {
+                if (!fragment.isAdded) return@post
+                val limitMb = Preferences.getOfflineStorageLimitMb()
+                val used = HomeTrafficFormat.size(context, bytes)
+                limitPref.summary = if (limitMb > 0) {
+                    fragment.getString(R.string.homemusic_settings_offline_storage_summary,
+                        used, HomeTrafficFormat.size(context, limitMb * 1024L * 1024L))
+                } else {
+                    fragment.getString(R.string.homemusic_settings_offline_storage_unlimited, used)
+                }
+                clearPref?.isEnabled = count > 0
+                clearPref?.summary = if (count > 0) {
+                    fragment.getString(R.string.homemusic_settings_offline_clear_summary, count, used)
+                } else {
+                    fragment.getString(R.string.homemusic_settings_offline_clear_empty)
+                }
             }
         }
     }

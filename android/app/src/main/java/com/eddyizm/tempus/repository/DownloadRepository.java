@@ -9,6 +9,7 @@ import com.eddyizm.tempus.database.dao.FavoriteDao;
 import com.eddyizm.tempus.model.Download;
 import com.eddyizm.tempus.model.Favorite;
 import com.eddyizm.tempus.util.OfflineCoverArt;
+import com.eddyizm.tempus.util.OfflinePackageStore;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -169,6 +170,7 @@ public class DownloadRepository {
         public void run() {
             downloadDao.deleteAll();
             OfflineCoverArt.eraseAll(App.getContext());
+            OfflinePackageStore.eraseAll(App.getContext());
         }
     }
 
@@ -177,15 +179,18 @@ public class DownloadRepository {
             String coverId = downloadDao.getOfflineCoverId(id);
             downloadDao.delete(id);
             cleanupCoverIfUnused(coverId);
+            OfflinePackageStore.deleteSync(App.getContext(), id);
         });
         thread.start();
     }
 
     public void deleteByDownloadUri(String uri) {
         Thread thread = new Thread(() -> {
+            List<String> ids = downloadDao.getIdsByDownloadUri(uri);
             List<String> coverIds = downloadDao.getOfflineCoverIdsByDownloadUri(uri);
             downloadDao.deleteByDownloadUri(uri);
             for (String coverId : coverIds) cleanupCoverIfUnused(coverId);
+            for (String id : ids) OfflinePackageStore.deleteSync(App.getContext(), id);
         });
         thread.start();
     }
@@ -195,6 +200,7 @@ public class DownloadRepository {
             List<String> coverIds = downloadDao.getOfflineCoverIdsByIds(ids);
             downloadDao.deleteByIds(ids);
             for (String coverId : coverIds) cleanupCoverIfUnused(coverId);
+            for (String id : ids) OfflinePackageStore.deleteSync(App.getContext(), id);
         });
         thread.start();
     }

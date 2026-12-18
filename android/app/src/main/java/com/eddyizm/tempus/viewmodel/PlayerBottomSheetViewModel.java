@@ -330,7 +330,9 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
 
     private void onCachedLyricsChanged(LyricsCache lyricsCache) {
         if (lyricsCache == null) {
-            lyricsCachedLiveData.postValue(false);
+            if (TextUtils.isEmpty(lyricsLiveData.getValue()) && lyricsListLiveData.getValue() == null) {
+                lyricsCachedLiveData.postValue(false);
+            }
             return;
         }
 

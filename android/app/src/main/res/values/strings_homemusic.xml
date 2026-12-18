@@ -65,6 +65,15 @@
     <string name="homemusic_smart_starting">Подбираем рекомендации…</string>
     <string name="homemusic_smart_shuffle_on">Умное перемешивание включено</string>
     <string name="homemusic_settings_mix_offline_held">%1$d песен, %2$s на телефоне</string>
+    <string name="homemusic_settings_offline_storage">Лимит офлайн-данных</string>
+    <string name="homemusic_settings_offline_storage_summary">Занято %1$s из %2$s. Самые давние по прослушиванию пакеты удаляются автоматически</string>
+    <string name="homemusic_settings_offline_storage_unlimited">Занято %1$s. Лимит не задан</string>
+    <string name="homemusic_settings_offline_clear">Очистить офлайн-данные</string>
+    <string name="homemusic_settings_offline_clear_empty">Офлайн-данных нет</string>
+    <string name="homemusic_settings_offline_clear_summary">Пакетов: %1$d, занято %2$s. Обложки, описания и тексты; скачанные треки останутся</string>
+    <string name="homemusic_settings_offline_clear_title">Очистить офлайн-данные?</string>
+    <string name="homemusic_settings_offline_clear_message">Будут удалены сохранённые в офлайн-пакетах обложки, описания и тексты песен. Сами скачанные треки останутся на телефоне.</string>
+    <string name="homemusic_settings_offline_clear_ok">Очистить</string>
     <string name="homemusic_settings_traffic">Мобильный трафик плеера</string>
     <string name="homemusic_settings_traffic_summary">Сегодня: %1$s (песни %2$s, начала следующих %3$s)\nЗа 7 дней: %4$s (песни %5$s, начала следующих %6$s)</string>
     <string name="homemusic_settings_traffic_system">\nВсё приложение за 7 дней: %1$s</string>
