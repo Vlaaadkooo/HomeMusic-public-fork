@@ -14,8 +14,9 @@
     <string name="settings2_source_tempus_title">Tempus</string>
     <string name="settings2_source_tempus_summary">Оригинальный open-source клиент</string>
     <string name="settings2_source_homemusic_title">HomeMusic-public</string>
-    <string name="settings2_source_homemusic_summary">Форк HomeMusic и клиент Хаба</string>
-    <string name="settings2_source_homemusic_alt_title">HomeMusic-public (альт.)</string>
-    <string name="settings2_source_homemusic_alt_summary">Альтернативный снимок исходников HomeMusic</string>
+    <string name="settings2_source_homemusic_summary">Этот форк: HomeMusic и клиент Хаба</string>
+    <string name="settings2_source_homemusic_alt_title">HomeMusic-public (оригинал)</string>
+    <string name="settings2_source_homemusic_alt_summary">Исходный проект, с которого сделан форк</string>
+    <string name="settings2_support_summary">Вопросы и сообщения об ошибках на GitHub</string>
     <string name="settings2_about_gratitude">Спасибо сообществам Tempus и HomeMusic, которые поддерживают этот плеер.</string>
 </resources>

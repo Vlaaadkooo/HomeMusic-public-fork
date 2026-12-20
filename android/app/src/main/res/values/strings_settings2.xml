@@ -17,9 +17,11 @@
     <string name="settings2_source_tempus_summary">Original open-source client</string>
     <string name="settings2_source_homemusic_url" translatable="false">https://github.com/Vlaaadkooo/HomeMusic-public-fork</string>
     <string name="settings2_source_homemusic_title">HomeMusic-public</string>
-    <string name="settings2_source_homemusic_summary">HomeMusic fork and Hub client</string>
+    <string name="settings2_source_homemusic_summary">This fork: HomeMusic and Hub client</string>
     <string name="settings2_source_homemusic_alt_url" translatable="false">https://github.com/justman-1/HomeMusic-public</string>
-    <string name="settings2_source_homemusic_alt_title">HomeMusic-public (alt)</string>
-    <string name="settings2_source_homemusic_alt_summary">Alternative HomeMusic source snapshot</string>
+    <string name="settings2_source_homemusic_alt_title">HomeMusic-public (original)</string>
+    <string name="settings2_source_homemusic_alt_summary">Original project this fork is based on</string>
+    <string name="settings2_support_url" translatable="false">https://github.com/Vlaaadkooo/HomeMusic-public-fork/issues</string>
+    <string name="settings2_support_summary">Questions and bug reports on GitHub</string>
     <string name="settings2_about_gratitude">Thanks to the Tempus and HomeMusic communities who keep this player alive.</string>
 </resources>
