@@ -91,6 +91,7 @@ object Preferences {
     private const val LOUDNESS_PREAMP = "loudness_preamp"
     private const val CROSSFADE_ENABLED = "crossfade_enabled"
     private const val CROSSFADE_DURATION = "crossfade_duration"
+    private const val CROSSFADE_OVERLAP_ENABLED = "crossfade_overlap_enabled"
     private const val AUDIO_TRANSCODE_PRIORITY = "audio_transcode_priority"
     private const val STREAMING_CACHE_STORAGE = "streaming_cache_storage"
     private const val DOWNLOAD_STORAGE = "download_storage"
@@ -910,6 +911,16 @@ object Preferences {
             else -> 4
         }
         return seconds.coerceIn(0, 30)
+    }
+
+    /**
+     * True overlap crossfade switch (the second, audio-only tail player).
+     * Off by default and only takes effect while [getCrossfadeEnabled] is on
+     * and [getCrossfadeDurationSeconds] is above zero.
+     */
+    @JvmStatic
+    fun isCrossfadeOverlapEnabled(): Boolean {
+        return App.getInstance().preferences.getBoolean(CROSSFADE_OVERLAP_ENABLED, false)
     }
 
     @JvmStatic

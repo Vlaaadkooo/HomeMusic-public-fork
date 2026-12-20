@@ -1146,6 +1146,10 @@ class SettingsFragment2 : Fragment() {
             R.string.settings_crossfade_duration,
             choices(R.array.crossfade_duration_titles, R.array.crossfade_duration_values),
             default = "4"),
+        switchItem(SettingSection.Sound, "crossfade_overlap_enabled",
+            R.string.settings_crossfade_overlap_enabled,
+            subtitleRes = R.string.settings_crossfade_overlap_enabled_summary,
+            default = false),
     )
 
     private fun buildAndroidAutoItems(): List<SettingItem> = listOf(

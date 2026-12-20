@@ -74,6 +74,32 @@ public class ReplayGainUtil {
                 CrossfadeMath.QUIET_TAIL_THRESHOLD_RMS);
     }
 
+    /**
+     * Best-effort peek at the linear gain the primary audio pipeline applies
+     * to the given media id (ReplayGain + loudness preamp, with clipping
+     * prevention). Used by the crossfade overlap controller to scale the tail
+     * player, which has no ReplayGain processor of its own, so the replayed
+     * outro matches the primary's loudness.
+     *
+     * <p>This is a peek, not a guarantee: it reads the in-memory gain cache
+     * (populated while the track played) and returns unity when nothing is
+     * known. In "auto" mode the track gain is used, since there is no player
+     * to check album adjacency against.
+     */
+    public static float peekEffectiveGainLinear(String mediaId) {
+        float gain = 0f;
+        float peak = 0f;
+        if (mediaId != null && !Objects.equals(Preferences.getReplayGainMode(), "disabled")) {
+            List<ReplayGain> gains = gainDataMap.get(mediaId);
+            if (gains != null && !gains.isEmpty()) {
+                boolean useAlbum = Objects.equals(Preferences.getReplayGainMode(), "album");
+                gain = useAlbum ? resolveAlbumGain(gains) : resolveTrackGain(gains);
+                peak = resolveTrackOrAlbumPeak(gains, useAlbum);
+            }
+        }
+        return dbToLinear(computeTotalGain(gain, peak));
+    }
+
     public static void release() {
         gainDataMap.clear();
         prefetchedIds.clear();
@@ -629,6 +655,12 @@ public class ReplayGainUtil {
         }
 
         return Math.max(-60f, Math.min(15f, totalGain));
+    }
+
+    /** Same clamp-and-convert the audio processor applies to its dB gains. */
+    private static float dbToLinear(float db) {
+        db = Math.max(-60f, Math.min(15f, db));
+        return (float) Math.pow(10.0, db / 20.0);
     }
 
     /**

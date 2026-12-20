@@ -84,6 +84,9 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
     private lateinit var bitmapLoader: SyncBitmapLoader
     private lateinit var networkCallback: CustomNetworkCallback
     private lateinit var equalizerManager: EqualizerManager
+    // True overlapping crossfade orchestrator; built in initializeExoPlayer and
+    // released in onDestroy. Null while overlap mode is off or not yet built.
+    private var crossfadeController: CrossfadeController? = null
     private val widgetUpdateHandler = Handler(Looper.getMainLooper())
     private var widgetUpdateScheduled = false
     // Set in onDestroy. restorePlayerFromQueue maps the saved queue on a background thread and
@@ -353,6 +356,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                crossfadeController?.onMediaItemTransition(mediaItem, reason)
                 Log.d(TAG, "onMediaItemTransition" + player.currentMediaItemIndex)
                 if (mediaItem == null) return
                 NotificationTiming.transition(mediaItem.mediaId, reason)
@@ -556,6 +560,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                crossfadeController?.onIsPlayingChanged(isPlaying, player.playWhenReady)
                 Log.d(TAG, "onIsPlayingChanged " + player.currentMediaItemIndex)
                 if (!isPlaying) {
                     MediaManager.setResumePoint(
@@ -581,6 +586,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                crossfadeController?.onPlaybackStateChanged(playbackState)
                 Log.d(TAG, "onPlaybackStateChanged")
                 super.onPlaybackStateChanged(playbackState)
                 if (!player.hasNextMediaItem() &&
@@ -600,6 +606,9 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
                 newPosition: Player.PositionInfo,
                 reason: Int
             ) {
+                crossfadeController?.onPositionDiscontinuity(
+                    oldPosition.mediaItemIndex, newPosition.mediaItemIndex, reason
+                )
                 Log.d(TAG, "onPositionDiscontinuity reason=$reason old=${oldPosition.mediaItemIndex} new=${newPosition.mediaItemIndex}")
                 super.onPositionDiscontinuity(oldPosition, newPosition, reason)
 
@@ -821,6 +830,8 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
         FavoriteRegistry.onChange = null
         releaseNetworkCallback()
         equalizerManager.release(exoplayer.audioSessionId)
+        crossfadeController?.release()
+        crossfadeController = null
         ReplayGainUtil.release()
         stopWidgetUpdates()
         stopRadioHeaderChecks()
@@ -859,6 +870,11 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
         exoplayer.shuffleModeEnabled = Preferences.isShuffleModeEnabled()
         exoplayer.repeatMode = Preferences.getRepeatMode()
         exoplayer.playbackParameters = getPlaybackParameters(Preferences.getPlaybackSpeed())
+
+        // True overlapping crossfade: the controller lazily builds its own
+        // audio-only tail player and only acts while the overlap preference
+        // is on, so disabled-by-default means bit-for-bit unchanged behavior.
+        crossfadeController = CrossfadeController(exoplayer, this).also { it.start() }
     }
 
     private fun getPlaybackParameters(speed: Float): PlaybackParameters {

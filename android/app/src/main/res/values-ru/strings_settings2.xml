@@ -22,4 +22,6 @@
     <string name="settings_crossfade_enabled">Плавные переходы</string>
     <string name="settings_crossfade_enabled_summary">Плавно затухать между треками и не тратить затухание на уже тихие окончания.</string>
     <string name="settings_crossfade_duration">Длительность перехода</string>
+    <string name="settings_crossfade_overlap_enabled">Наложение треков</string>
+    <string name="settings_crossfade_overlap_enabled_summary">Накладывать конец трека на начало следующего через второй аудиоплеер. Если концовка тихая или недоступна, остаются плавные переходы.</string>
 </resources>

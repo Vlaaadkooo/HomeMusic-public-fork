@@ -27,4 +27,6 @@
     <string name="settings_crossfade_enabled">Smart fades</string>
     <string name="settings_crossfade_enabled_summary">Fade between tracks and skip fading quiet outros that are already nearly silent.</string>
     <string name="settings_crossfade_duration">Fade duration</string>
+    <string name="settings_crossfade_overlap_enabled">Overlap crossfade</string>
+    <string name="settings_crossfade_overlap_enabled_summary">Mix the end of one track over the start of the next with a second audio-only player. Falls back to smart fades when the outro is silent or unavailable.</string>
 </resources>
