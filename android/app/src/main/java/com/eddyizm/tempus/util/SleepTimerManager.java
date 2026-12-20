@@ -224,6 +224,13 @@ public class SleepTimerManager {
         stopEndOfTrackPoller();
         abortCurrentFade = false;
 
+        // The true overlapping crossfade owns the boundary; a player-level
+        // volume fade would fight it. The track still stops at the end (the
+        // service pauses on the auto transition), just without a fade-out.
+        if (Preferences.isTrueCrossfadeEnabled()) {
+            return;
+        }
+
         endOfTrackPoller = new Runnable() {
             boolean fadeStarted = false;
 

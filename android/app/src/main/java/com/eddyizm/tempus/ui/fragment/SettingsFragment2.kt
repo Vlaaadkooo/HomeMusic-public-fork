@@ -384,6 +384,9 @@ class SettingsFragment2 : Fragment() {
         choiceHandlers["crossfade_duration"] = {
             ReplayGainUtil.configureCrossfadeFromPreferences()
         }
+        switchHandlers["crossfade_overlap_enabled"] = {
+            ReplayGainUtil.configureCrossfadeFromPreferences()
+        }
         choiceHandlers["streaming_cache_size"] = { refreshDataState() }
         switchHandlers["always_on_display"] = { enabled -> applyAlwaysOnDisplay(enabled) }
         switchHandlers["download_wifi_only"] = { enabled ->

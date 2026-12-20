@@ -84,9 +84,6 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
     private lateinit var bitmapLoader: SyncBitmapLoader
     private lateinit var networkCallback: CustomNetworkCallback
     private lateinit var equalizerManager: EqualizerManager
-    // True overlapping crossfade orchestrator; built in initializeExoPlayer and
-    // released in onDestroy. Null while overlap mode is off or not yet built.
-    private var crossfadeController: CrossfadeController? = null
     private val widgetUpdateHandler = Handler(Looper.getMainLooper())
     private var widgetUpdateScheduled = false
     // Set in onDestroy. restorePlayerFromQueue maps the saved queue on a background thread and
@@ -356,7 +353,12 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                crossfadeController?.onMediaItemTransition(mediaItem, reason)
+                // A manual change, playlist change or repeat invalidates any
+                // crossfade the audio pipeline prepared for this boundary; a
+                // natural transition (AUTO) is the boundary itself.
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    ReplayGainUtil.getCrossfadeAudioProcessor().notifyBoundarySkip()
+                }
                 Log.d(TAG, "onMediaItemTransition" + player.currentMediaItemIndex)
                 if (mediaItem == null) return
                 NotificationTiming.transition(mediaItem.mediaId, reason)
@@ -560,7 +562,12 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                crossfadeController?.onIsPlayingChanged(isPlaying, player.playWhenReady)
+                // A real pause (not transient buffering) discards the tail the
+                // crossfade pipeline captured, so a later resume cannot replay
+                // stale audio at the next boundary.
+                if (!isPlaying && !player.playWhenReady) {
+                    ReplayGainUtil.getCrossfadeAudioProcessor().notifyBoundarySkip()
+                }
                 Log.d(TAG, "onIsPlayingChanged " + player.currentMediaItemIndex)
                 if (!isPlaying) {
                     MediaManager.setResumePoint(
@@ -586,7 +593,11 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                crossfadeController?.onPlaybackStateChanged(playbackState)
+                // Ending or stopping playback cancels any crossfade the audio
+                // pipeline armed for a boundary that never comes.
+                if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
+                    ReplayGainUtil.getCrossfadeAudioProcessor().notifyBoundarySkip()
+                }
                 Log.d(TAG, "onPlaybackStateChanged")
                 super.onPlaybackStateChanged(playbackState)
                 if (!player.hasNextMediaItem() &&
@@ -606,9 +617,11 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
                 newPosition: Player.PositionInfo,
                 reason: Int
             ) {
-                crossfadeController?.onPositionDiscontinuity(
-                    oldPosition.mediaItemIndex, newPosition.mediaItemIndex, reason
-                )
+                // Anything but a natural auto-transition (a seek, a manual
+                // change, a playlist edit) invalidates the prepared tail.
+                if (reason != Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
+                    ReplayGainUtil.getCrossfadeAudioProcessor().notifyBoundarySkip()
+                }
                 Log.d(TAG, "onPositionDiscontinuity reason=$reason old=${oldPosition.mediaItemIndex} new=${newPosition.mediaItemIndex}")
                 super.onPositionDiscontinuity(oldPosition, newPosition, reason)
 
@@ -830,8 +843,6 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
         FavoriteRegistry.onChange = null
         releaseNetworkCallback()
         equalizerManager.release(exoplayer.audioSessionId)
-        crossfadeController?.release()
-        crossfadeController = null
         ReplayGainUtil.release()
         stopWidgetUpdates()
         stopRadioHeaderChecks()
@@ -870,11 +881,6 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
         exoplayer.shuffleModeEnabled = Preferences.isShuffleModeEnabled()
         exoplayer.repeatMode = Preferences.getRepeatMode()
         exoplayer.playbackParameters = getPlaybackParameters(Preferences.getPlaybackSpeed())
-
-        // True overlapping crossfade: the controller lazily builds its own
-        // audio-only tail player and only acts while the overlap preference
-        // is on, so disabled-by-default means bit-for-bit unchanged behavior.
-        crossfadeController = CrossfadeController(exoplayer, this).also { it.start() }
     }
 
     private fun getPlaybackParameters(speed: Float): PlaybackParameters {
@@ -1230,7 +1236,14 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
                 enableAudioTrackPlaybackParams: Boolean
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
-                    .setAudioProcessors(arrayOf(ReplayGainUtil.getAudioProcessor()))
+                    .setAudioProcessors(arrayOf(
+                        ReplayGainUtil.getAudioProcessor(),
+                        // True overlapping crossfade: sits after ReplayGain so
+                        // the buffered tail carries the same gain the primary
+                        // playback did, and mixes it over the next track at
+                        // the boundary.
+                        ReplayGainUtil.getCrossfadeAudioProcessor(),
+                    ))
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .build()

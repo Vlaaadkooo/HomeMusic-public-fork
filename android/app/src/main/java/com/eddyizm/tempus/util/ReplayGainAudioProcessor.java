@@ -33,6 +33,40 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
     
     private volatile boolean hasPendingFlushGain = false;
 
+    // --- True-crossfade coordination --------------------------------------
+    // When the optional overlap crossfade (CrossfadeAudioProcessor) will
+    // handle a boundary itself it calls suppressSmartFadeForBoundary() at
+    // end-of-stream time; this processor then skips its own fade envelopes
+    // for exactly that boundary so the outgoing tail is not faded twice and
+    // the incoming track is not faded in twice. The flag is consumed in
+    // onFlush() and cleared in onReset(); restoreSmartFadeForBoundary()
+    // lets the crossfade processor back out (seek, pause, stop).
+    private volatile boolean suppressNextFadeIn = false;
+
+    /**
+     * Called by {@link CrossfadeAudioProcessor} when it will handle the
+     * current boundary itself: un-arms an already-armed fade-out (the
+     * end-of-stream handler ran just before this call) and skips the
+     * fade-in that {@code onFlush()} would otherwise arm.
+     */
+    public void suppressSmartFadeForBoundary() {
+        resetFadeOut();
+        suppressNextFadeIn = true;
+    }
+
+    /**
+     * Called by {@link CrossfadeAudioProcessor} when it backs out of a
+     * planned crossfade (seek, pause, stop, reset).
+     */
+    public void restoreSmartFadeForBoundary() {
+        suppressNextFadeIn = false;
+    }
+
+    /** Test observability for the crossfade coordination. */
+    boolean isSmartFadeSuppressedForBoundary() {
+        return suppressNextFadeIn;
+    }
+
     private float activeGainLinear = 1.0f;
 
     private float rampFromGain = 1.0f;
@@ -214,9 +248,19 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
         }
 
         if (trackBoundary) {
-            // Track B starts at 0 and ramps up to the (already promoted) gain.
-            armFadeIn();
+            if (suppressNextFadeIn) {
+                // The true overlapping crossfade owns this boundary: it fades
+                // Track B in itself, so skip ours.
+                suppressNextFadeIn = false;
+                resetFadeIn();
+                Log.d(TAG, "onFlush: fade-in suppressed by true crossfade");
+            } else {
+                // Track B starts at 0 and ramps up to the (already promoted) gain.
+                armFadeIn();
+            }
         } else {
+            // A seek/startup flush also consumes any stale suppression flag.
+            suppressNextFadeIn = false;
             resetFadeEnvelopes();
         }
 
@@ -254,6 +298,7 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
         configAfterEos = false;
         ramping = false;
         hasProcessedAnyInput = false;
+        suppressNextFadeIn = false;
         resetFadeEnvelopes();
         resetRollingRms();
         Log.d(TAG, "onReset: gain reset to baseline=" + baselineGainLinear);
