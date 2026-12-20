@@ -89,6 +89,8 @@ object Preferences {
     private const val REPLAY_GAIN_MODE = "replay_gain_mode"
     private const val REPLAY_GAIN_PREVENT_CLIPPING = "replay_gain_prevent_clipping"
     private const val LOUDNESS_PREAMP = "loudness_preamp"
+    private const val CROSSFADE_ENABLED = "crossfade_enabled"
+    private const val CROSSFADE_DURATION = "crossfade_duration"
     private const val AUDIO_TRANSCODE_PRIORITY = "audio_transcode_priority"
     private const val STREAMING_CACHE_STORAGE = "streaming_cache_storage"
     private const val DOWNLOAD_STORAGE = "download_storage"
@@ -886,6 +888,28 @@ object Preferences {
     @JvmStatic
     fun isReplayGainPreventClipping(): Boolean {
         return App.getInstance().preferences.getBoolean(REPLAY_GAIN_PREVENT_CLIPPING, true)
+    }
+
+    @JvmStatic
+    fun getCrossfadeEnabled(): Boolean {
+        return App.getInstance().preferences.getBoolean(CROSSFADE_ENABLED, false)
+    }
+
+    /**
+     * Smart fade length in seconds. 0 means "off" even when the switch is on.
+     * The settings row stores a string, but tolerate an int written by older
+     * builds or tests.
+     */
+    @JvmStatic
+    fun getCrossfadeDurationSeconds(): Int {
+        val raw = App.getInstance().preferences.all[CROSSFADE_DURATION]
+        val seconds = when (raw) {
+            is Int -> raw
+            is Long -> raw.toInt()
+            is String -> raw.toIntOrNull() ?: 4
+            else -> 4
+        }
+        return seconds.coerceIn(0, 30)
     }
 
     @JvmStatic

@@ -60,6 +60,20 @@ public class ReplayGainUtil {
         return audioProcessor;
     }
 
+    /**
+     * Pushes the current crossfade preferences into the shared processor.
+     *
+     * <p>Called on service startup and whenever the Sound settings change.
+     * With crossfade disabled the processor keeps its original ReplayGain-only
+     * behaviour and ignores the configured duration.
+     */
+    public static void configureCrossfadeFromPreferences() {
+        audioProcessor.configureCrossfade(
+                Preferences.getCrossfadeEnabled(),
+                Preferences.getCrossfadeDurationSeconds(),
+                CrossfadeMath.QUIET_TAIL_THRESHOLD_RMS);
+    }
+
     public static void release() {
         gainDataMap.clear();
         prefetchedIds.clear();

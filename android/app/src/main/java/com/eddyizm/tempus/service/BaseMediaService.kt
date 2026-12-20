@@ -844,6 +844,9 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
     }
 
     private fun initializeExoPlayer() {
+        // Smart fade settings are process-wide and read once at player startup;
+        // the Sound settings screen pushes later changes through the same helper.
+        ReplayGainUtil.configureCrossfadeFromPreferences()
         exoplayer = ExoPlayer.Builder(this)
             .setRenderersFactory(getRenderersFactory())
             .setMediaSourceFactory(getMediaSourceFactory())

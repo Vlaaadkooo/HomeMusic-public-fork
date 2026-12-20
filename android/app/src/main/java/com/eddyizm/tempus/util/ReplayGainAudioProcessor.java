@@ -9,6 +9,7 @@ import androidx.media3.common.util.UnstableApi;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 
 /**
  * An AudioProcessor that applies ReplayGain adjustment directly to
@@ -67,6 +68,42 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
     // See full explanation in onConfigure() and onFlush() below.
     private boolean configAfterEos = false;
 
+    // --- Smart fade state -------------------------------------------------
+    // The fade is a gain envelope inside this processor: no overlapping
+    // crossfade, no second player. When disabled every code path below keeps
+    // the previous behaviour (including the unity-gain fast path).
+    private volatile boolean crossfadeEnabled = false;
+
+    private volatile int crossfadeDurationSeconds = 4;
+
+    private volatile float quietTailThresholdRms = CrossfadeMath.QUIET_TAIL_THRESHOLD_RMS;
+
+    private int sampleRateHz = 44100;
+
+    // Fade-out envelope (1 -> 0), armed when the current stream ends loudly.
+    private boolean fadeOutActive = false;
+    private int fadeOutFramesDone = 0;
+    private int fadeOutTotalFrames = 0;
+
+    // Fade-in envelope (0 -> 1), armed on a real track boundary.
+    private boolean fadeInActive = false;
+    private int fadeInFramesDone = 0;
+    private int fadeInTotalFrames = 0;
+
+    // Rolling RMS over the last ~2 seconds of PCM, kept in 50 ms blocks so
+    // the per-sample work stays a single multiply-add.
+    private static final float RMS_WINDOW_SECONDS = 2.0f;
+    private static final float RMS_BLOCK_SECONDS = 0.05f;
+    private static final int RMS_BLOCK_COUNT =
+            Math.round(RMS_WINDOW_SECONDS / RMS_BLOCK_SECONDS);
+    private int rmsBlockFrames = 1;
+    private final double[] rmsBlockSquares = new double[RMS_BLOCK_COUNT];
+    private int rmsBlockIndex = 0;
+    private int rmsBlockStored = 0;
+    private double rmsWindowSum = 0.0;
+    private double rmsCurrentBlockSum = 0.0;
+    private int rmsCurrentBlockFrames = 0;
+
     public void setPendingGain(float gainDb) {
         pendingFlushGainLinear = dbToLinear(gainDb);
         hasPendingFlushGain = true;
@@ -84,6 +121,27 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
         hasPendingFlushGain = false;
     }
 
+    /**
+     * Pushes the user's crossfade preferences into the processor.
+     *
+     * <p>When {@code enabled} is false the processor behaves exactly as it did
+     * before smart fades existed: the duration and threshold are ignored.
+     */
+    public void configureCrossfade(boolean enabled, int durationSeconds, float thresholdRms) {
+        crossfadeEnabled = enabled;
+        crossfadeDurationSeconds = Math.max(0, Math.min(30, durationSeconds));
+        quietTailThresholdRms = thresholdRms > 0f
+                ? thresholdRms
+                : CrossfadeMath.QUIET_TAIL_THRESHOLD_RMS;
+        if (!enabled) {
+            resetFadeEnvelopes();
+            resetRollingRms();
+        }
+        Log.d(TAG, "configureCrossfade enabled=" + enabled
+                + " duration=" + crossfadeDurationSeconds + "s"
+                + " thresholdRms=" + quietTailThresholdRms);
+    }
+
     @Override
     protected AudioFormat onConfigure(AudioFormat inputAudioFormat)
             throws UnhandledAudioFormatException {
@@ -93,6 +151,9 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
         }
         rampTotalFrames = Math.max(1,
                 (int) (inputAudioFormat.sampleRate * RAMP_DURATION_SECONDS));
+        sampleRateHz = inputAudioFormat.sampleRate;
+        rmsBlockFrames = Math.max(1, Math.round(sampleRateHz * RMS_BLOCK_SECONDS));
+        resetRollingRms();
         // Only arm the gapless-promotion flag when an end-of-stream is already
         // pending. This is the signature of a format-changing gapless transition:
         //
@@ -112,6 +173,13 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
 
     @Override
     protected void onFlush() {
+        // A real track boundary is the same signature the gapless gain
+        // promotion already uses: audio flowed through this processor and the
+        // decoder reported end-of-stream. Startup and plain seeks do not match
+        // (hasProcessedAnyInput/endOfStreamPending are reset below), so they
+        // must not arm a fade.
+        boolean trackBoundary = crossfadeEnabled && hasProcessedAnyInput && endOfStreamPending;
+
         if (hasPendingFlushGain && hasProcessedAnyInput
                 && endOfStreamPending && configAfterEos) {
             activeGainLinear = pendingFlushGainLinear;
@@ -144,14 +212,36 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
             ramping = false;
             hasPendingFlushGain = false;
         }
+
+        if (trackBoundary) {
+            // Track B starts at 0 and ramps up to the (already promoted) gain.
+            armFadeIn();
+        } else {
+            resetFadeEnvelopes();
+        }
+
         endOfStreamPending = false;
         hasProcessedAnyInput = false;
         configAfterEos = false;
+        resetRollingRms();
     }
 
     @Override
     protected void onQueueEndOfStream() {
         endOfStreamPending = true;
+
+        if (!crossfadeEnabled) return;
+
+        float rms = getRollingRms();
+        if (!CrossfadeMath.isQuietTail(rms, quietTailThresholdRms)) {
+            armFadeOut(rms);
+        } else {
+            // The outro is already silent (or nearly so). A fade would be
+            // inaudible, so hard-cut it and do not touch the gain envelope.
+            Log.d(TAG, "onQueueEndOfStream: quiet tail rms=" + rms
+                    + " (" + CrossfadeMath.rmsToDbfs(rms) + " dBFS) -> hard cut");
+            resetFadeOut();
+        }
     }
 
     @Override
@@ -164,6 +254,8 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
         configAfterEos = false;
         ramping = false;
         hasProcessedAnyInput = false;
+        resetFadeEnvelopes();
+        resetRollingRms();
         Log.d(TAG, "onReset: gain reset to baseline=" + baselineGainLinear);
     }
 
@@ -195,7 +287,8 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
             ramping = true;
         }
 
-        if (!ramping && Math.abs(activeGainLinear - 1.0f) < 0.0001f) {
+        if (!crossfadeEnabled && !ramping
+                && Math.abs(activeGainLinear - 1.0f) < 0.0001f) {
             ByteBuffer output = replaceOutputBuffer(remaining);
             output.put(inputBuffer);
             output.flip();
@@ -218,6 +311,10 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
         while (in.remaining() >= 2) {
             float gain = advanceGain();
             short sample = in.getShort();
+            if (crossfadeEnabled) {
+                accumulateRms(sample / 32768f);
+                gain *= advanceCrossfadeEnvelope();
+            }
             float adjusted = sample * gain;
             if (adjusted > Short.MAX_VALUE) adjusted = Short.MAX_VALUE;
             else if (adjusted < Short.MIN_VALUE) adjusted = Short.MIN_VALUE;
@@ -228,8 +325,131 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
     private void processFloat(ByteBuffer in, ByteBuffer out) {
         while (in.remaining() >= 4) {
             float gain = advanceGain();
-            out.putFloat(in.getFloat() * gain);
+            float sample = in.getFloat();
+            if (crossfadeEnabled) {
+                accumulateRms(sample);
+                gain *= advanceCrossfadeEnvelope();
+            }
+            out.putFloat(sample * gain);
         }
+    }
+
+    private float advanceCrossfadeEnvelope() {
+        float envelope = 1.0f;
+
+        if (fadeOutActive) {
+            envelope *= CrossfadeMath.fadeGain(fadeOutFramesDone, fadeOutTotalFrames, false);
+            fadeOutFramesDone++;
+            if (fadeOutFramesDone >= fadeOutTotalFrames) {
+                fadeOutActive = false;
+            }
+        }
+
+        if (fadeInActive) {
+            envelope *= CrossfadeMath.fadeGain(fadeInFramesDone, fadeInTotalFrames, true);
+            fadeInFramesDone++;
+            if (fadeInFramesDone >= fadeInTotalFrames) {
+                fadeInActive = false;
+            }
+        }
+
+        return envelope;
+    }
+
+    private void armFadeIn() {
+        fadeOutActive = false;
+        fadeOutFramesDone = 0;
+        fadeOutTotalFrames = 0;
+
+        int totalFrames = fadeFramesForDuration();
+        if (totalFrames <= 0) {
+            resetFadeIn();
+            return;
+        }
+        fadeInActive = true;
+        fadeInFramesDone = 0;
+        fadeInTotalFrames = totalFrames;
+        Log.d(TAG, "armFadeIn: " + crossfadeDurationSeconds + "s (" + totalFrames + " frames)");
+    }
+
+    private void armFadeOut(float rms) {
+        fadeInActive = false;
+        fadeInFramesDone = 0;
+        fadeInTotalFrames = 0;
+
+        int totalFrames = fadeFramesForDuration();
+        if (totalFrames <= 0) {
+            resetFadeOut();
+            return;
+        }
+        fadeOutActive = true;
+        fadeOutFramesDone = 0;
+        fadeOutTotalFrames = totalFrames;
+        Log.d(TAG, "armFadeOut: " + crossfadeDurationSeconds + "s (" + totalFrames
+                + " frames), tail rms=" + rms);
+    }
+
+    private int fadeFramesForDuration() {
+        if (crossfadeDurationSeconds <= 0) return 0;
+        return Math.max(1, (int) (sampleRateHz * (float) crossfadeDurationSeconds));
+    }
+
+    private void resetFadeEnvelopes() {
+        resetFadeOut();
+        resetFadeIn();
+    }
+
+    private void resetFadeOut() {
+        fadeOutActive = false;
+        fadeOutFramesDone = 0;
+        fadeOutTotalFrames = 0;
+    }
+
+    private void resetFadeIn() {
+        fadeInActive = false;
+        fadeInFramesDone = 0;
+        fadeInTotalFrames = 0;
+    }
+
+    private void accumulateRms(float sample) {
+        double square = (double) sample * sample;
+        rmsCurrentBlockSum += square;
+        rmsCurrentBlockFrames++;
+        if (rmsCurrentBlockFrames < rmsBlockFrames) return;
+
+        double blockMeanSquare = rmsCurrentBlockSum / rmsCurrentBlockFrames;
+        if (rmsBlockStored == rmsBlockSquares.length) {
+            rmsWindowSum -= rmsBlockSquares[rmsBlockIndex];
+        } else {
+            rmsBlockStored++;
+        }
+        rmsBlockSquares[rmsBlockIndex] = blockMeanSquare;
+        rmsWindowSum += blockMeanSquare;
+        rmsBlockIndex = (rmsBlockIndex + 1) % rmsBlockSquares.length;
+
+        rmsCurrentBlockSum = 0.0;
+        rmsCurrentBlockFrames = 0;
+    }
+
+    /** RMS of the last ~2 seconds, including the partially filled current block. */
+    private float getRollingRms() {
+        double sum = rmsWindowSum;
+        int blocks = rmsBlockStored;
+        if (rmsCurrentBlockFrames > 0) {
+            sum += rmsCurrentBlockSum / rmsCurrentBlockFrames;
+            blocks++;
+        }
+        if (blocks <= 0) return 0f;
+        return (float) Math.sqrt(sum / blocks);
+    }
+
+    private void resetRollingRms() {
+        Arrays.fill(rmsBlockSquares, 0.0);
+        rmsBlockIndex = 0;
+        rmsBlockStored = 0;
+        rmsWindowSum = 0.0;
+        rmsCurrentBlockSum = 0.0;
+        rmsCurrentBlockFrames = 0;
     }
 
     private float advanceGain() {

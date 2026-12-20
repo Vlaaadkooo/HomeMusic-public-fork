@@ -24,4 +24,7 @@
     <string name="settings2_support_url" translatable="false">https://github.com/Vlaaadkooo/HomeMusic-public-fork/issues</string>
     <string name="settings2_support_summary">Questions and bug reports on GitHub</string>
     <string name="settings2_about_gratitude">Thanks to the Tempus and HomeMusic communities who keep this player alive.</string>
+    <string name="settings_crossfade_enabled">Smart fades</string>
+    <string name="settings_crossfade_enabled_summary">Fade between tracks and skip fading quiet outros that are already nearly silent.</string>
+    <string name="settings_crossfade_duration">Fade duration</string>
 </resources>

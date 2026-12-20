@@ -19,4 +19,7 @@
     <string name="settings2_source_homemusic_alt_summary">Исходный проект, с которого сделан форк</string>
     <string name="settings2_support_summary">Вопросы и сообщения об ошибках на GitHub</string>
     <string name="settings2_about_gratitude">Спасибо сообществам Tempus и HomeMusic, которые поддерживают этот плеер.</string>
+    <string name="settings_crossfade_enabled">Плавные переходы</string>
+    <string name="settings_crossfade_enabled_summary">Плавно затухать между треками и не тратить затухание на уже тихие окончания.</string>
+    <string name="settings_crossfade_duration">Длительность перехода</string>
 </resources>

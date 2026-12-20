@@ -378,6 +378,12 @@ class SettingsFragment2 : Fragment() {
                 mediaServiceBinder?.let { ReplayGainUtil.reapplyCurrentTrackGain(it.getPlayer()) }
             }
         }
+        switchHandlers["crossfade_enabled"] = {
+            ReplayGainUtil.configureCrossfadeFromPreferences()
+        }
+        choiceHandlers["crossfade_duration"] = {
+            ReplayGainUtil.configureCrossfadeFromPreferences()
+        }
         choiceHandlers["streaming_cache_size"] = { refreshDataState() }
         switchHandlers["always_on_display"] = { enabled -> applyAlwaysOnDisplay(enabled) }
         switchHandlers["download_wifi_only"] = { enabled ->
@@ -1132,6 +1138,14 @@ class SettingsFragment2 : Fragment() {
             R.string.settings_replay_gain_prevent_clipping_title,
             subtitleRes = R.string.settings_replay_gain_prevent_clipping_summary,
             default = true),
+        switchItem(SettingSection.Sound, "crossfade_enabled",
+            R.string.settings_crossfade_enabled,
+            subtitleRes = R.string.settings_crossfade_enabled_summary,
+            default = false),
+        choiceItem(SettingSection.Sound, "crossfade_duration",
+            R.string.settings_crossfade_duration,
+            choices(R.array.crossfade_duration_titles, R.array.crossfade_duration_values),
+            default = "4"),
     )
 
     private fun buildAndroidAutoItems(): List<SettingItem> = listOf(
