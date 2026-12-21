@@ -50,6 +50,9 @@ object HomeLibrary {
     /** Refresh an existing list without first replacing it with a temporary empty list. */
     @JvmStatic
     fun refreshLikedSongs(result: Consumer<List<Child>>) {
+        // Bind the favorite snapshot file first so its generation bump (if any) is already reflected
+        // in the value captured below; otherwise an in-flight delivery could be dropped.
+        FavoriteRegistry.setSnapshotFile(HubPlays.favoritesSnapshotFile())
         val generation = FavoriteRegistry.generation()
         if (HubConfig.isEnabled()) {
             val account = CatalogFavorites.currentAccount()

@@ -57,6 +57,8 @@ internal fun dislikedSongsOf(
                 starred = fromKnown?.starred ?: fromServer?.starred
             }
         }
+        // Distinct by the resolved metadata id (the row's stable identity), so marks that name different
+        // targets are never merged into one row; only marks resolving to the same id collapse.
         .distinctBy { it.first }
         .map { it.second }
 }

@@ -187,9 +187,19 @@ object MixOffline {
         synchronized(MixOfflineWorker.LOCK) {
             val state = load()
             val repository = DownloadRepository()
-            val user = Preferences.getUser().orEmpty().ifBlank { "default" }
-            val file = java.io.File(App.getContext().filesDir, "homemusic_favorites_${user}.json")
+            val file = HubPlays.favoritesSnapshotFile()
             FavoriteRegistry.setSnapshotFile(file)
+            // Make sure a snapshot exists before resolving, so a missing one does not empty the liked set.
+            if (!FavoriteRegistry.isSnapshotLoaded()) {
+                runCatching {
+                    val response = App.getSubsonicClientInstance(false).getAlbumSongListClient().getStarred2().execute()
+                    if (response.isSuccessful) {
+                        val songs = response.body()?.subsonicResponse?.starred2?.songs.orEmpty()
+                        val states = songs.map { FavoriteRegistry.State(FavoriteRegistry.Kind.SONG, it.id, true) }
+                        FavoriteRegistry.snapshot(states, FavoriteRegistry.generation())
+                    }
+                }
+            }
             val liked = state.owned.filter { FavoriteRegistry.resolve(FavoriteRegistry.Kind.SONG, it, false) }.toSet()
             val release = release(state, liked, rememberRemoved)
             removeSongs(DownloadUtil.getDownloadTracker(context), release.remove)

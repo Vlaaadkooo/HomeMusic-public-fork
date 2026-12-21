@@ -1,5 +1,7 @@
 package com.eddyizm.tempus.util;
 
+import kotlin.jvm.JvmStatic;
+
 import java.io.File;
 import java.io.FileReader;
 import java.io.FileWriter;
@@ -82,6 +84,10 @@ public final class FavoriteRegistry {
 
     public static synchronized long generation() { return generation; }
 
+    /** Whether a snapshot has been loaded from disk or from the server for the current account. */
+    @JvmStatic
+    public static synchronized boolean isSnapshotLoaded() { return snapshotLoaded; }
+
     public static synchronized void snapshot(Iterable<State> states, long session) {
         if (session != generation) return;
         snapshot.clear();
@@ -145,7 +151,9 @@ public final class FavoriteRegistry {
         if (live != null) return live.starred;
         // The authoritative snapshot wins once it has been loaded. A missing entry means "not
         // liked", so a stale starred flag on an old Download/Child cannot light the heart.
-        // Before any snapshot is known, fall back to what the server/cache says.
+        // Before the first successful /api/starred (or a restored disk snapshot) is known, there
+        // is no authoritative liked set yet, so fall back to what the server/cache (Child/Download
+        // starred flag) says. Until that first sync, hearts may therefore light from stale data.
         if (!snapshotLoaded && snapshot.isEmpty() && aliases.isEmpty()) return serverSaysStarred;
         return snapshot.getOrDefault(key(kind, id), false);
     }

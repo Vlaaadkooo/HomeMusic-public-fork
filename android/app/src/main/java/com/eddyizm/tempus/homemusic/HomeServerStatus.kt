@@ -139,6 +139,7 @@ object HomeServerStatus {
     private val stable = Runnable { kickOutboxes() }
     private val offline = OfflineTransition()
     private val offlineListeners = CopyOnWriteArrayList<() -> Unit>()
+    private var lastOfflineState: Boolean? = null
 
     /** Told on the main thread when the app turns offline, so a queue built online can be re-mapped from the downloads. */
     @JvmStatic
@@ -155,7 +156,12 @@ object HomeServerStatus {
     /** Called wherever the state or the network can change: here from [syncBanner], and from the player's network callback. */
     @JvmStatic
     fun syncOffline() {
-        if (offline.update(HomeOffline.offlineNow())) offlineListeners.forEach { it() }
+        val now = HomeOffline.offlineNow()
+        if (lastOfflineState == null) lastOfflineState = now
+        val turnedOnline = lastOfflineState == true && !now
+        lastOfflineState = now
+        if (turnedOnline) HubDislikes.refresh()
+        if (offline.update(now)) offlineListeners.forEach { it() }
     }
 
     /** Forced offline: no pings and no background Hub work until the chosen time. */
@@ -330,6 +336,7 @@ object HomeServerStatus {
         endForcedOffline()
         val activity = activityRef?.get() ?: return
         restartHubEvents(activity)
+        HubDislikes.refresh()
         activity.retryServerCheck()
     }
 
