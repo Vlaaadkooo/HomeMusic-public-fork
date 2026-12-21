@@ -100,7 +100,7 @@ object HomeLibrary {
     }
 
     private fun currentLikedSongsAccount(): String? =
-        likedSongsAccountKey(Preferences.getUser(), Preferences.getServer(), HubConfig.remoteUrl())
+        likedSongsAccountKey(Preferences.getUser(), HubConfig.selectedMusicServer() ?: Preferences.getServer(), HubConfig.remoteUrl())
 
     private fun likedSongsCacheFile(): File = File(App.getContext().filesDir, "homemusic_liked_songs.json")
 

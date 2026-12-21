@@ -80,14 +80,15 @@ object HubPlays {
     @JvmStatic
     fun refreshFavorites() {
         if (!HubConfig.isEnabled()) return
-        val session = FavoriteRegistry.generation()
         worker.execute {
             val now = SystemClock.elapsedRealtime()
-            if (lastFavoritesSession == session && lastFavoritesAt != Long.MIN_VALUE && now - lastFavoritesAt < 30_000L) return@execute
-            // Bind persistence to the stable account identity (user name, not the server address).
+            // Bind persistence first: setSnapshotFile() may bump the generation on an account/file
+            // change, so the session must be read after binding, not before.
             val user = Preferences.getUser().orEmpty().ifBlank { "default" }
             val file = File(App.getContext().filesDir, "homemusic_favorites_${user}.json")
             FavoriteRegistry.setSnapshotFile(file)
+            val session = FavoriteRegistry.generation()
+            if (lastFavoritesSession == session && lastFavoritesAt != Long.MIN_VALUE && now - lastFavoritesAt < 30_000L) return@execute
             runCatching {
                 val snapshot = HubClient.favorites()
                 FavoriteRegistry.snapshot(snapshot.states(), session)
