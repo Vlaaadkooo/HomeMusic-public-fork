@@ -25,6 +25,7 @@ import com.eddyizm.tempus.subsonic.models.Child
 import java.util.function.Consumer
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
+import java.io.File
 import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Response
@@ -52,22 +53,35 @@ object HomeLibrary {
         val generation = FavoriteRegistry.generation()
         if (HubConfig.isEnabled()) {
             val account = CatalogFavorites.currentAccount()
+            val cacheAccount = currentLikedSongsAccount()
             HomeMusic.io.execute {
                 runCatching {
-                    loadLikedSongs(generation, FavoriteRegistry::generation, {
-                        check(com.eddyizm.tempus.subsonic.utils.CacheUtil.isConnected())
-                        checkNotNull(account)
-                        HubClient.withAccountSession(account) {
-                            HubClient.likedSongs().children(HubClient.baseUrl())
-                        }
-                    }, {
-                        val response = App.getSubsonicClientInstance(false).getAlbumSongListClient().getStarred2().execute()
-                        check(response.isSuccessful)
-                        checkNotNull(response.body()?.subsonicResponse?.starred2).songs.orEmpty()
-                    }) { songs ->
+                    loadLikedSongsWithCache(
+                        generation,
+                        FavoriteRegistry::generation,
+                        { currentLikedSongsAccount() },
+                        { HomeOffline.offlineNow() },
+                        {
+                            checkNotNull(account)
+                            check(account == CatalogFavorites.currentAccount())
+                            check(cacheAccount == currentLikedSongsAccount())
+                            HubClient.withAccountSession(account) {
+                                val body = HubClient.likedSongs()
+                                body to HubClient.baseUrl()
+                            }
+                        },
+                        LikedSongsCache(likedSongsCacheFile()),
+                        {
+                            val response = App.getSubsonicClientInstance(false).getAlbumSongListClient().getStarred2().execute()
+                            check(response.isSuccessful)
+                            val songs = checkNotNull(response.body()?.subsonicResponse?.starred2).songs.orEmpty()
+                            HomeOffline.songs(songs)
+                        },
+                    ) { songs ->
                         HomeMusic.main.post {
-                            if (generation == FavoriteRegistry.generation() && account == CatalogFavorites.currentAccount()) {
-                                result.accept(HomeOffline.songs(songs))
+                            if (generation == FavoriteRegistry.generation() && account == CatalogFavorites.currentAccount() &&
+                                cacheAccount == currentLikedSongsAccount()) {
+                                result.accept(songs)
                             }
                         }
                     }
@@ -84,6 +98,11 @@ object HomeLibrary {
             override fun onFailure(call: Call<ApiResponse>, t: Throwable) {}
         })
     }
+
+    private fun currentLikedSongsAccount(): String? =
+        likedSongsAccountKey(Preferences.getUser(), Preferences.getServer(), HubConfig.remoteUrl())
+
+    private fun likedSongsCacheFile(): File = File(App.getContext().filesDir, "homemusic_liked_songs.json")
 
     /** The row opens the starred tracks, the list the heart button fills. */
     @JvmStatic
