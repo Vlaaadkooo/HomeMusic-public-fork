@@ -280,7 +280,9 @@ object MixOffline {
         fun heldSong(id: String): Child? = if (held(id)) rows[id] ?: cachedById[id] ?: Child(id) else null
 
         val byHand = downloads.filter { it.playlistId == state.playlistId && held(it.id) }
-        val result = assembleMix(state, cached, byHand) { id -> heldSong(id) }
+        // Only songs that belong to today's mix count: stale downloads of the same playlist from previous days
+        // (accumulated in the download table) must not inflate the mix the card and the player use.
+        val result = localMix(state, cached, byHand) { id -> heldSong(id) }
 
         val trackerDownloaded = cached.count { tracker.isDownloaded(it) }
         val roomDownloads = cached.count { tracker.isDownloaded(it) && rows[it] != null }
@@ -345,6 +347,23 @@ object MixOffline {
         playlist.songCount = songs.size
         return LocalMix(state.mixId, playlist, songs, maxOf(order.size, songs.size))
     }
+
+    /**
+     * The mix the phone keeps, restricted to the songs of the current mix: [byHand] downloads that are not part of
+     * [state.songIds] or [cachedIds] (stale downloads of the same playlist from previous days) are dropped, so they
+     * neither join the songs nor inflate the total. Pure: no database or network access.
+     */
+    @JvmStatic
+    fun localMix(state: State, cachedIds: List<String>, byHand: List<Child>, onPhone: (String) -> Child?): LocalMix? {
+        val known = (state.songIds + cachedIds).distinct().toSet()
+        val filteredByHand = byHand.filter { it.id in known }
+        return assembleMix(state, cachedIds, filteredByHand, onPhone)
+    }
+
+    /** Alias kept for callers/tests that name the filtered assembly differently. */
+    @JvmStatic
+    fun assembleLocalMix(state: State, cachedIds: List<String>, byHand: List<Child>, onPhone: (String) -> Child?): LocalMix? =
+        localMix(state, cachedIds, byHand, onPhone)
 
     /** Songs of the mix on the phone and the space they take (for the settings screen). Blocking: the database. */
     fun held(): Pair<Int, Long> {
