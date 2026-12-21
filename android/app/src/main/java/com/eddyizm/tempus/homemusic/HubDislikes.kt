@@ -18,6 +18,7 @@ import com.eddyizm.tempus.ui.activity.MainActivity
 import com.eddyizm.tempus.util.Constants
 import com.eddyizm.tempus.util.Preferences
 import com.google.android.material.color.MaterialColors
+import com.google.gson.Gson
 import com.google.android.material.snackbar.Snackbar
 import com.google.common.util.concurrent.MoreExecutors
 import java.io.File
@@ -77,6 +78,13 @@ object HubDislikes {
     // the last rows of GET /api/dislikes, for the titles/artists they carry
     @Volatile
     private var serverRows: List<DislikeOut> = emptyList()
+
+    private val rowsStore by lazy { DislikeRowsStore(File(App.getContext().filesDir, "homemusic_dislike_rows.json")) }
+
+    private fun persistedRows(account: String?): List<DislikeOut> {
+        if (account == null) return emptyList()
+        return try { rowsStore.load(account) } catch (e: Exception) { emptyList() }
+    }
 
     // a mark taken back locally; a sync that started before its DELETE must not bring it back
     private val removedAt = ConcurrentHashMap<String, Long>()
@@ -199,10 +207,17 @@ object HubDislikes {
     private fun syncPrefs() = App.getContext().getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
 
     /** The server/account the local marks belong to; a change clears the old account's marks. */
-    private fun boundAccount(): String? {
-        val server = Preferences.getServer()?.takeIf { it.isNotBlank() } ?: return null
-        val user = Preferences.getUser()?.takeIf { it.isNotBlank() } ?: return null
-        return "$server\n$user\n${HubConfig.remoteUrl().trim()}"
+    internal fun boundAccount(): String? = boundAccount(
+        HubConfig.selectedMusicServer() ?: Preferences.getServer(),
+        Preferences.getUser(),
+        HubConfig.remoteUrl(),
+    )
+
+    /** Pure form, so the account key is testable without Android state. */
+    internal fun boundAccount(server: String?, user: String?, hub: String?): String? {
+        val stableServer = server?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val accountUser = user?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        return "$stableServer\n$accountUser\n${hub?.trim().orEmpty()}"
     }
 
     /** The durable marks, newest first. */
@@ -230,7 +245,9 @@ object HubDislikes {
                 if (!song.title.isNullOrBlank() || !song.artist.isNullOrBlank()) known[target] = song
             }
         }
-        return dislikedSongsOf(entries, serverRows, known)
+        val rows = if (serverRows.isNotEmpty()) serverRows else persistedRows(boundAccount())
+        if (serverRows.isEmpty() && rows.isNotEmpty()) serverRows = rows
+        return dislikedSongsOf(entries, rows, known)
     }
 
     /** Fetches the account's marks from the Hub now (the list screen is opened); errors are ignored. */
@@ -338,7 +355,7 @@ object HubDislikes {
         if (!HubConfig.isEnabled()) return
         val account = boundAccount() ?: return
         val previous = try { syncPrefs().getString(PREF_ACCOUNT, null) } catch (e: Exception) { null }
-        if (previous != null && previous != account) clearMarks()
+        if (previous != null && previous != account && !isLegacySameAccount(previous, account)) clearMarks()
         try { syncPrefs().edit().putString(PREF_ACCOUNT, account).apply() } catch (e: Exception) {
             Log.w(TAG, "write dislike account: ${e.message}")
         }
@@ -351,12 +368,22 @@ object HubDislikes {
         if (!HubConfig.isEnabled()) return
         val account = boundAccount() ?: return
         val previous = try { syncPrefs().getString(PREF_ACCOUNT, null) } catch (e: Exception) { null }
-        if (previous == null || previous == account) return
-        clearMarks()
-        try { syncPrefs().edit().putString(PREF_ACCOUNT, account).apply() } catch (e: Exception) {
-            Log.w(TAG, "write dislike account: ${e.message}")
+        if (previous != null && previous != account && !isLegacySameAccount(previous, account)) {
+            clearMarks()
+        }
+        if (previous != account) {
+            try { syncPrefs().edit().putString(PREF_ACCOUNT, account).apply() } catch (e: Exception) {
+                Log.w(TAG, "write dislike account: ${e.message}")
+            }
         }
         syncAccount(account)
+    }
+
+    /** An account saved by an older build keyed the active network address; migrate it without clearing. */
+    private fun isLegacySameAccount(previous: String, account: String): Boolean {
+        val prev = previous.split("\n")
+        val curr = account.split("\n")
+        return prev.size == 3 && curr.size == 3 && prev[1] == curr[1] && prev[2] == curr[2]
     }
 
     private fun syncAccount(account: String) {
@@ -372,6 +399,7 @@ object HubDislikes {
             }
             if (generation != marksGeneration || boundAccount() != account) return@execute
             serverRows = server
+            try { rowsStore.save(account, server) } catch (e: Exception) { Log.w(TAG, "save dislike rows: ${e.message}") }
             mergeServerMarks(dislikeMarksOf(server), generation, account)
             // even when the marks did not change, the rows may now give titles/artists to an open list
             notifyChanged()
@@ -425,6 +453,7 @@ object HubDislikes {
         dislikedIds.clear()
         knownSongs.clear()
         serverRows = emptyList()
+        try { rowsStore.clear() } catch (e: Exception) { Log.w(TAG, "clear dislike rows: ${e.message}") }
         removedAt.clear()
         marksLoaded = true
         try {
@@ -538,6 +567,25 @@ object HubDislikes {
         Log.d("HubDislikes", "offline=$offline")
         return offline
     }
+
+    /** Persists the Hub's dislike rows so their titles survive a restart/offline. */
+    internal class DislikeRowsStore(private val file: File) {
+        private val gson = Gson()
+        fun save(account: String, rows: List<DislikeOut>) {
+            writeAtomically(file, gson.toJson(StoredDislikeRows(account, rows)), "Could not save dislike rows")
+        }
+        fun load(account: String): List<DislikeOut> {
+            if (!file.exists()) return emptyList()
+            val stored = gson.fromJson(file.readText(), StoredDislikeRows::class.java) ?: return emptyList()
+            if (stored.account != account) return emptyList()
+            return stored.rows ?: emptyList()
+        }
+        fun clear() {
+            if (file.exists()) file.delete()
+        }
+    }
+
+    private data class StoredDislikeRows(val account: String? = null, val rows: List<DislikeOut>? = null)
 
     private fun skipIfPlaying(activity: MainActivity, id: String) {
         val future = activity.mediaBrowserListenableFuture ?: return

@@ -53,6 +53,10 @@ object HubConfig {
 
     fun isBoundTo(music: String?): Boolean = LocalServers.same(prefs().getString(PREF_MUSIC_SERVER, null), music)
 
+    /** The server chosen at sign-in, independent of the address the phone happens to use now (LAN/Tailscale). */
+    @JvmStatic
+    fun selectedMusicServer(): String? = prefs().getString(PREF_MUSIC_SERVER, null)
+
     /** A single snapshot keeps delayed requests from reading the next account's password. */
     fun loginTarget(base: String): HubLoginTarget? {
         val values = prefs().all
