@@ -30,6 +30,7 @@ import com.eddyizm.tempus.util.DownloadUtil
 import com.eddyizm.tempus.util.ExternalAudioFiles
 import com.eddyizm.tempus.util.ExternalAudioReader
 import com.eddyizm.tempus.util.MappingUtil
+import com.eddyizm.tempus.util.FavoriteRegistry
 import com.eddyizm.tempus.util.Preferences
 import java.util.concurrent.TimeUnit
 
@@ -186,7 +187,10 @@ object MixOffline {
         synchronized(MixOfflineWorker.LOCK) {
             val state = load()
             val repository = DownloadRepository()
-            val liked = state.owned.filter { repository.getDownload(it)?.starred != null }.toSet()
+            val user = Preferences.getUser().orEmpty().ifBlank { "default" }
+            val file = java.io.File(App.getContext().filesDir, "homemusic_favorites_${user}.json")
+            FavoriteRegistry.setSnapshotFile(file)
+            val liked = state.owned.filter { FavoriteRegistry.resolve(FavoriteRegistry.Kind.SONG, it, false) }.toSet()
             val release = release(state, liked, rememberRemoved)
             removeSongs(DownloadUtil.getDownloadTracker(context), release.remove)
             save(release.next)

@@ -13,6 +13,7 @@ import com.eddyizm.tempus.App
 import com.eddyizm.tempus.BuildConfig
 import com.eddyizm.tempus.subsonic.models.Child
 import com.eddyizm.tempus.util.Constants
+import com.eddyizm.tempus.util.Preferences
 import com.eddyizm.tempus.util.FavoriteRegistry
 import java.io.File
 import java.io.IOException
@@ -83,6 +84,10 @@ object HubPlays {
         worker.execute {
             val now = SystemClock.elapsedRealtime()
             if (lastFavoritesSession == session && lastFavoritesAt != Long.MIN_VALUE && now - lastFavoritesAt < 30_000L) return@execute
+            // Bind persistence to the stable account identity (user name, not the server address).
+            val user = Preferences.getUser().orEmpty().ifBlank { "default" }
+            val file = File(App.getContext().filesDir, "homemusic_favorites_${user}.json")
+            FavoriteRegistry.setSnapshotFile(file)
             runCatching {
                 val snapshot = HubClient.favorites()
                 FavoriteRegistry.snapshot(snapshot.states(), session)
