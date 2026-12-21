@@ -32,9 +32,10 @@ internal fun dislikedSongsOf(
     marks: Collection<DislikeMark>,
     server: Collection<DislikeOut> = emptyList(),
     known: Map<String, Child> = emptyMap(),
+    blocked: Set<String> = emptySet(),
 ): List<Child> {
     val metadata = dislikedMetadataOf(server.toList())
-    return marks
+    val markEntries = marks
         .sortedByDescending { it.createdAt }
         .mapNotNull { mark ->
             val targets = mark.targets.filter { it.isNotBlank() }
@@ -60,7 +61,28 @@ internal fun dislikedSongsOf(
         // Distinct by the resolved metadata id (the row's stable identity), so marks that name different
         // targets are never merged into one row; only marks resolving to the same id collapse.
         .distinctBy { it.first }
-        .map { it.second }
+    val markTargetSet = marks.flatMap { it.targets }.filter { it.isNotBlank() }.toSet()
+    val markResolvedIds = markEntries.map { it.first }.toSet()
+    val markChildren = markEntries.map { it.second }
+
+    // Server rows without a local mark still appear, so a dislike made elsewhere is visible;
+    // blocked targets (taken back locally or queued for undo) and artist-only rows are skipped.
+    val serverOnly = server
+        .sortedByDescending { parseHubTime(it.createdAt) }
+        .mapNotNull { row ->
+            val song = dislikedTrackOf(row) ?: return@mapNotNull null
+            val targets = listOfNotNull(
+                row.ref?.trim()?.takeIf { it.isNotEmpty() }?.let { HubTracks.ID_PREFIX + it },
+                row.ndSongId?.trim()?.takeIf { it.isNotEmpty() },
+            ).toSet()
+            if (targets.any { it in blocked }) return@mapNotNull null
+            if (targets.any { it in markTargetSet }) return@mapNotNull null
+            if (song.id in markResolvedIds) return@mapNotNull null
+            song
+        }
+        .distinctBy { it.id }
+
+    return markChildren + serverOnly
 }
 
 private fun knownText(value: String?): String? = value?.takeIf { it.isNotBlank() }

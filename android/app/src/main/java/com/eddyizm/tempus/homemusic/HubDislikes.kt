@@ -267,7 +267,12 @@ object HubDislikes {
         if (rows.isEmpty()) {
             ensureRowsLoadedAsync(boundAccount())
         }
-        return dislikedSongsOf(entries, rows, known)
+        val resolvedRows = if (serverRows.isNotEmpty()) serverRows else persistedRows(boundAccount())
+        if (serverRows.isEmpty() && resolvedRows.isNotEmpty()) serverRows = resolvedRows
+        val blocked = activeRemovals() + pendingUndislikes()
+        val result = dislikedSongsOf(entries, resolvedRows, known, blocked)
+        Log.d(TAG, "dislikedTracks: account=${boundAccount()} marks=${entries.size} rows=${resolvedRows.size} blocked=${blocked.size} result=${result.size}")
+        return result
     }
 
     /** Fetches the account's marks from the Hub now (the list screen is opened); errors are ignored. */
@@ -375,7 +380,7 @@ object HubDislikes {
         if (!HubConfig.isEnabled()) return
         val account = boundAccount() ?: return
         val previous = try { syncPrefs().getString(PREF_ACCOUNT, null) } catch (e: Exception) { null }
-        if (previous != null && previous != account && !isLegacySameAccount(previous, account)) clearMarks()
+        if (previous != null && previous != account && !sameAccount(previous, account)) clearMarks()
         try { syncPrefs().edit().putString(PREF_ACCOUNT, account).apply() } catch (e: Exception) {
             Log.w(TAG, "write dislike account: ${e.message}")
         }
@@ -388,7 +393,7 @@ object HubDislikes {
         if (!HubConfig.isEnabled()) return
         val account = boundAccount() ?: return
         val previous = try { syncPrefs().getString(PREF_ACCOUNT, null) } catch (e: Exception) { null }
-        if (previous != null && previous != account && !isLegacySameAccount(previous, account)) {
+        if (previous != null && previous != account && !sameAccount(previous, account)) {
             clearMarks()
         }
         if (previous != account) {
@@ -399,28 +404,35 @@ object HubDislikes {
         syncAccount(account)
     }
 
-    /** An account saved by an older build keyed the active network address; migrate it without clearing. */
-    private fun isLegacySameAccount(previous: String, account: String): Boolean {
-        val prev = previous.split("\n")
-        val curr = account.split("\n")
-        return prev.size == 3 && curr.size == 3 && prev[1] == curr[1] && prev[2] == curr[2]
-    }
-
     private fun syncAccount(account: String) {
         val generation = marksGeneration
+        Log.d(TAG, "sync dislikes: account=$account generation=$generation marks=${marks().size} rows=${serverRows.size}")
         HomeMusic.io.execute {
-            if (generation != marksGeneration || boundAccount() != account) return@execute
-            if (HomeServerStatus.isForcedOffline()) return@execute
+            if (generation != marksGeneration || boundAccount() != account) {
+                val current = boundAccount()
+                if (current != null && current != account) syncAccount(current)
+                return@execute
+            }
+            if (HomeServerStatus.isForcedOffline()) {
+                Log.d(TAG, "sync dislikes: forced offline, skipping account=$account")
+                return@execute
+            }
             val server = try {
                 HubClient.getDislikes()
             } catch (e: Exception) {
+                Log.d(TAG, "sync dislikes: request failed for account=$account: ${e.message}")
                 Log.w(TAG, "sync dislikes: ${e.message}")
                 return@execute
             }
-            if (generation != marksGeneration || boundAccount() != account) return@execute
+            if (generation != marksGeneration || boundAccount() != account) {
+                val current = boundAccount()
+                if (current != null && current != account) syncAccount(current)
+                return@execute
+            }
             serverRows = server
             try { rowsStore.save(account, server) } catch (e: Exception) { Log.w(TAG, "save dislike rows: ${e.message}") }
-            mergeServerMarks(dislikeMarksOf(server), generation, account)
+            val changed = mergeServerMarks(dislikeMarksOf(server), generation, account)
+            Log.d(TAG, "sync dislikes: account=$account rows=${server.size} merge=$changed marks=${marks().size}")
             // even when the marks did not change, the rows may now give titles/artists to an open list
             notifyChanged()
         }
@@ -616,4 +628,16 @@ object HubDislikes {
             if (browser.hasNextMediaItem()) browser.seekToNextMediaItem() else browser.pause()
         }, MoreExecutors.directExecutor())
     }
+}
+
+/** Pure account comparison: only the user changes the account; LAN/Tailscale addresses and Hub URLs do not. */
+internal fun sameAccount(previous: String?, current: String?): Boolean {
+    val prev = previous?.split("\n")
+    val curr = current?.split("\n")
+    if (prev == null || curr == null || prev.size != 3 || curr.size != 3) {
+        return previous == current && !previous.isNullOrBlank()
+    }
+    val prevUser = prev[1].trim()
+    val currUser = curr[1].trim()
+    return prevUser.isNotBlank() && prevUser == currUser
 }
