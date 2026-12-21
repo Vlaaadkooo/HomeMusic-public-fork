@@ -203,6 +203,10 @@ class TypedFavoritesTest {
     }
 
     @Test fun twoFailedCatalogTapsReturnToTheirOriginalBaseline() {
+        // A loaded snapshot makes the remembered baseline authoritative; without one, resolve
+        // deliberately falls back to the server's starred flag.
+        FavoriteRegistry.setSnapshotFile(null)
+        FavoriteRegistry.snapshot(emptyList(), FavoriteRegistry.generation())
         val like = CatalogFavoriteDecision("hub:dz:10", false, true)
         val unlike = CatalogFavoriteDecision("hub:dz:10", true, false)
         assertFalse(like.failed())

@@ -81,14 +81,16 @@ internal class ServerCheckState {
 
 /** Fires once each time the app turns offline; the first look only records the state. */
 internal class OfflineTransition {
-    private var last: Boolean? = null
+    @Volatile private var last: Boolean? = null
 
     /** Records the state of the first look only: a later seed must not swallow a pending change. */
+    @Synchronized
     fun seed(offline: Boolean) {
         if (last == null) last = offline
     }
 
     /** True when this update is the moment the app turned offline, not a repeat of an offline look. */
+    @Synchronized
     fun update(offline: Boolean): Boolean {
         val was = last
         last = offline
@@ -139,7 +141,7 @@ object HomeServerStatus {
     private val stable = Runnable { kickOutboxes() }
     private val offline = OfflineTransition()
     private val offlineListeners = CopyOnWriteArrayList<() -> Unit>()
-    private var lastOfflineState: Boolean? = null
+    @Volatile private var lastOfflineState: Boolean? = null
 
     /** Told on the main thread when the app turns offline, so a queue built online can be re-mapped from the downloads. */
     @JvmStatic

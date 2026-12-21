@@ -78,12 +78,30 @@ object HubDislikes {
     // the last rows of GET /api/dislikes, for the titles/artists they carry
     @Volatile
     private var serverRows: List<DislikeOut> = emptyList()
+    @Volatile
+    private var serverRowsLoadRequestedAccount: String? = null
 
     private val rowsStore by lazy { DislikeRowsStore(File(App.getContext().filesDir, "homemusic_dislike_rows.json")) }
 
     private fun persistedRows(account: String?): List<DislikeOut> {
         if (account == null) return emptyList()
         return try { rowsStore.load(account) } catch (e: Exception) { emptyList() }
+    }
+
+    private fun ensureRowsLoadedAsync(account: String?) {
+        if (account == null) return
+        if (serverRows.isNotEmpty() || serverRowsLoadRequestedAccount == account) return
+        serverRowsLoadRequestedAccount = account
+        HomeMusic.io.execute {
+            val rows = persistedRows(account)
+            if (rows.isEmpty()) return@execute
+            HomeMusic.main.post {
+                if (boundAccount() == account && serverRows.isEmpty()) {
+                    serverRows = rows
+                    notifyChanged()
+                }
+            }
+        }
     }
 
     // a mark taken back locally; a sync that started before its DELETE must not bring it back
@@ -245,8 +263,10 @@ object HubDislikes {
                 if (!song.title.isNullOrBlank() || !song.artist.isNullOrBlank()) known[target] = song
             }
         }
-        val rows = if (serverRows.isNotEmpty()) serverRows else persistedRows(boundAccount())
-        if (serverRows.isEmpty() && rows.isNotEmpty()) serverRows = rows
+        val rows = serverRows
+        if (rows.isEmpty()) {
+            ensureRowsLoadedAsync(boundAccount())
+        }
         return dislikedSongsOf(entries, rows, known)
     }
 
@@ -453,6 +473,7 @@ object HubDislikes {
         dislikedIds.clear()
         knownSongs.clear()
         serverRows = emptyList()
+        serverRowsLoadRequestedAccount = null
         try { rowsStore.clear() } catch (e: Exception) { Log.w(TAG, "clear dislike rows: ${e.message}") }
         removedAt.clear()
         marksLoaded = true

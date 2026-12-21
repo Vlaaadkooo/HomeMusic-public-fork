@@ -50,14 +50,14 @@ object HomeLibrary {
     /** Refresh an existing list without first replacing it with a temporary empty list. */
     @JvmStatic
     fun refreshLikedSongs(result: Consumer<List<Child>>) {
-        // Bind the favorite snapshot file first so its generation bump (if any) is already reflected
-        // in the value captured below; otherwise an in-flight delivery could be dropped.
-        FavoriteRegistry.setSnapshotFile(HubPlays.favoritesSnapshotFile())
-        val generation = FavoriteRegistry.generation()
         if (HubConfig.isEnabled()) {
             val account = CatalogFavorites.currentAccount()
             val cacheAccount = currentLikedSongsAccount()
             HomeMusic.io.execute {
+                // Bind the favorite snapshot file first so its generation bump (if any) is already reflected
+                // in the value captured below; otherwise an in-flight delivery could be dropped.
+                FavoriteRegistry.setSnapshotFile(HubPlays.favoritesSnapshotFile())
+                val generation = FavoriteRegistry.generation()
                 runCatching {
                     loadLikedSongsWithCache(
                         generation,
@@ -92,14 +92,19 @@ object HomeLibrary {
             }
             return
         }
-        App.getSubsonicClientInstance(false).getAlbumSongListClient().getStarred2().enqueue(object : Callback<ApiResponse> {
-            override fun onResponse(call: Call<ApiResponse>, response: Response<ApiResponse>) {
-                if (generation != FavoriteRegistry.generation() || !response.isSuccessful) return
-                val starred = response.body()?.subsonicResponse?.starred2 ?: return
-                result.accept(HomeOffline.songs(starred.songs.orEmpty()))
+        HomeMusic.io.execute {
+            FavoriteRegistry.setSnapshotFile(HubPlays.favoritesSnapshotFile())
+            val generation = FavoriteRegistry.generation()
+            runCatching {
+                val response = App.getSubsonicClientInstance(false).getAlbumSongListClient().getStarred2().execute()
+                if (generation != FavoriteRegistry.generation() || !response.isSuccessful) return@execute
+                val starred = response.body()?.subsonicResponse?.starred2 ?: return@execute
+                val songs = HomeOffline.songs(starred.songs.orEmpty())
+                HomeMusic.main.post {
+                    if (generation == FavoriteRegistry.generation()) result.accept(songs)
+                }
             }
-            override fun onFailure(call: Call<ApiResponse>, t: Throwable) {}
-        })
+        }
     }
 
     private fun currentLikedSongsAccount(): String? =

@@ -186,21 +186,27 @@ object MixOffline {
     fun clearOnPhone(context: Context, rememberRemoved: Boolean) {
         synchronized(MixOfflineWorker.LOCK) {
             val state = load()
-            val repository = DownloadRepository()
-            val file = HubPlays.favoritesSnapshotFile()
-            FavoriteRegistry.setSnapshotFile(file)
-            // Make sure a snapshot exists before resolving, so a missing one does not empty the liked set.
-            if (!FavoriteRegistry.isSnapshotLoaded()) {
+            FavoriteRegistry.setSnapshotFile(HubPlays.favoritesSnapshotFile())
+            // The starred list is only a local fallback: it lacks catalog favorites and must not
+            // replace the shared snapshot on disk as the authoritative one.
+            val starred = if (!FavoriteRegistry.isSnapshotLoaded()) {
                 runCatching {
                     val response = App.getSubsonicClientInstance(false).getAlbumSongListClient().getStarred2().execute()
                     if (response.isSuccessful) {
-                        val songs = response.body()?.subsonicResponse?.starred2?.songs.orEmpty()
-                        val states = songs.map { FavoriteRegistry.State(FavoriteRegistry.Kind.SONG, it.id, true) }
-                        FavoriteRegistry.snapshot(states, FavoriteRegistry.generation())
+                        response.body()?.subsonicResponse?.starred2?.songs.orEmpty().map { it.id }.toSet()
+                    } else {
+                        emptySet()
                     }
-                }
+                }.getOrDefault(emptySet())
+            } else {
+                emptySet()
             }
-            val liked = state.owned.filter { FavoriteRegistry.resolve(FavoriteRegistry.Kind.SONG, it, false) }.toSet()
+            val downloads = MappingUtil.getCachedDownloads()
+            val liked = state.owned.filter { id ->
+                // Without a snapshot file (offline) the download's own starred flag keeps a liked
+                // song from being removed from the mix.
+                FavoriteRegistry.resolve(FavoriteRegistry.Kind.SONG, id, id in starred || downloads[id]?.starred != null)
+            }.toSet()
             val release = release(state, liked, rememberRemoved)
             removeSongs(DownloadUtil.getDownloadTracker(context), release.remove)
             save(release.next)

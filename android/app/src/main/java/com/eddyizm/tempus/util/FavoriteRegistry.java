@@ -4,7 +4,6 @@ import kotlin.jvm.JvmStatic;
 
 import java.io.File;
 import java.io.FileReader;
-import java.io.FileWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
@@ -13,6 +12,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
+import com.eddyizm.tempus.homemusic.PlayEventsKt;
 
 public final class FavoriteRegistry {
     public enum Kind {SONG, ALBUM, ARTIST}
@@ -154,7 +154,7 @@ public final class FavoriteRegistry {
         // Before the first successful /api/starred (or a restored disk snapshot) is known, there
         // is no authoritative liked set yet, so fall back to what the server/cache (Child/Download
         // starred flag) says. Until that first sync, hearts may therefore light from stale data.
-        if (!snapshotLoaded && snapshot.isEmpty() && aliases.isEmpty()) return serverSaysStarred;
+        if (!snapshotLoaded) return serverSaysStarred;
         return snapshot.getOrDefault(key(kind, id), false);
     }
 
@@ -279,7 +279,10 @@ public final class FavoriteRegistry {
         snapshotLoaded = false;
         snapshotFile = file;
         if (file != null && file.exists()) {
-            snapshotLoaded = true;
+            // Parse into locals first: a read or parse error leaves the registry without a loaded
+            // snapshot and never marks partial data as authoritative.
+            Map<String, Boolean> loadedSnapshot = new HashMap<>();
+            Map<String, String> loadedAliases = new HashMap<>();
             try (FileReader reader = new FileReader(file, StandardCharsets.UTF_8)) {
                 java.lang.reflect.Type type = new TypeToken<Map<String, Object>>(){}.getType();
                 Map<String, Object> root = GSON.fromJson(reader, type);
@@ -288,7 +291,7 @@ public final class FavoriteRegistry {
                     if (s instanceof Map) {
                         for (Map.Entry<?, ?> e : ((Map<?, ?>) s).entrySet()) {
                             if (e.getKey() != null && e.getValue() instanceof Boolean) {
-                                snapshot.put(String.valueOf(e.getKey()), (Boolean) e.getValue());
+                                loadedSnapshot.put(String.valueOf(e.getKey()), (Boolean) e.getValue());
                             }
                         }
                     }
@@ -296,10 +299,13 @@ public final class FavoriteRegistry {
                     if (a instanceof Map) {
                         for (Map.Entry<?, ?> e : ((Map<?, ?>) a).entrySet()) {
                             if (e.getKey() != null && e.getValue() != null) {
-                                aliases.put(String.valueOf(e.getKey()), String.valueOf(e.getValue()));
+                                loadedAliases.put(String.valueOf(e.getKey()), String.valueOf(e.getValue()));
                             }
                         }
                     }
+                    snapshot.putAll(loadedSnapshot);
+                    aliases.putAll(loadedAliases);
+                    snapshotLoaded = true;
                 }
             } catch (Exception ignored) { }
         }
@@ -326,13 +332,29 @@ public final class FavoriteRegistry {
         setSnapshotFile(file);
     }
 
+    private static final Object PERSIST_LOCK = new Object();
+    private static final java.util.concurrent.atomic.AtomicInteger persistSeq = new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicInteger writtenSeq = new java.util.concurrent.atomic.AtomicInteger();
+
     private static void persist() {
-        if (snapshotFile == null) return;
-        try (FileWriter writer = new FileWriter(snapshotFile, StandardCharsets.UTF_8)) {
+        // Never write before a snapshot was loaded: alias() and other mutations can run first and
+        // would otherwise save a partial snapshot as the authoritative one.
+        if (snapshotFile == null || !snapshotLoaded) return;
+        final File file = snapshotFile;
+        final String json;
+        final int seq = persistSeq.incrementAndGet();
+        try {
             Map<String, Object> root = new HashMap<>();
-            root.put("snapshot", snapshot);
-            root.put("aliases", aliases);
-            GSON.toJson(root, writer);
-        } catch (Exception ignored) { }
+            root.put("snapshot", new HashMap<>(snapshot));
+            root.put("aliases", new HashMap<>(aliases));
+            json = GSON.toJson(root);
+        } catch (Exception ignored) { return; }
+        synchronized (PERSIST_LOCK) {
+            if (seq <= writtenSeq.get()) return;
+            try {
+                PlayEventsKt.writeAtomically(file, json, "Could not save favorite snapshot");
+                writtenSeq.set(seq);
+            } catch (Exception ignored) { }
+        }
     }
 }

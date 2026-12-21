@@ -17,12 +17,14 @@ class FavoritePersistenceTest {
         FavoriteRegistry.onChange = null
         FavoriteRegistry.onSongDecision = null
         FavoriteRegistry.onDecision = null
+        FavoriteRegistry.setSnapshotFile(null)
         FavoriteRegistry.clear()
     }
 
     @After fun clear() {
         FavoriteRegistry.onChange = null
         FavoriteRegistry.onDecision = null
+        FavoriteRegistry.setSnapshotFile(null)
         FavoriteRegistry.clear()
     }
 
