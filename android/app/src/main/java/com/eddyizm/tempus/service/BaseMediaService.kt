@@ -38,6 +38,7 @@ import com.eddyizm.tempus.homemusic.QueueLoading
 import com.eddyizm.tempus.homemusic.HubSmart
 import com.eddyizm.tempus.homemusic.HubWave
 import com.eddyizm.tempus.equalizer.BuiltinBackend
+import com.eddyizm.tempus.equalizer.CompositeEqualizerManager
 import com.eddyizm.tempus.equalizer.EqualizerBackend
 import com.eddyizm.tempus.equalizer.EqualizerManager
 import com.eddyizm.tempus.equalizer.ExternalBackend
@@ -63,6 +64,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import kotlin.random.Random
 
 private const val TAG = "BaseMediaService"
@@ -83,7 +85,11 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
     private var upnpPlayer: UpnpPlayer? = null
     private lateinit var bitmapLoader: SyncBitmapLoader
     private lateinit var networkCallback: CustomNetworkCallback
-    private lateinit var equalizerManager: EqualizerManager
+    private lateinit var equalizerManager: CompositeEqualizerManager
+    private var primaryEqualizerSessionId: Int? = null
+    private var tailEqualizerManager: EqualizerManager? = null
+    private var tailEqualizerSessionId: Int? = null
+    private var tailAudioSessionListener: Player.Listener? = null
     private val widgetUpdateHandler = Handler(Looper.getMainLooper())
     private var widgetUpdateScheduled = false
     // Set in onDestroy. restorePlayerFromQueue maps the saved queue on a background thread and
@@ -91,6 +97,29 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
     // swiped away during launch), that post must not touch the now released player.
     @Volatile private var serviceDestroyed = false
     private var lastResumeSaveAt = 0L
+
+    // True overlapping crossfade: the tail is a second, session-less player,
+    // created only when a fade actually needs it. The coordinator drives it and
+    // the ticker keeps the promotion ramp fed with positions.
+    private var tailExoPlayer: ExoPlayer? = null
+    private var tailReplayGainProcessor: ReplayGainAudioProcessor? = null
+    private var crossfadeCoordinator: CrossfadeCoordinator? = null
+    private val crossfadeTicker = Handler(Looper.getMainLooper())
+    private val crossfadeTick: SinglePendingTick = SinglePendingTick(
+        postDelayed = { delayMs -> crossfadeTicker.postDelayed(crossfadeTickRunnable, delayMs) },
+        removePending = { crossfadeTicker.removeCallbacks(crossfadeTickRunnable) },
+    )
+    private var crossfadeTickNumber = 0L
+    private val promotionSeek = PromotionSeekState()
+    private var tailMediaId: String? = null
+    private var tailQueueIndex: Int = C.INDEX_UNSET
+    private val seekLag = SeekLagCompensator()
+    private var lastCrossfadeSleepTimerActive = false
+    private var gainMismatchLogged = false
+    private var lastResidualDriftMs: Long? = null
+    private var lastLoggedRampStartMs: Long? = null
+    private var lastLoggedRampEndMs: Long? = null
+    private val rampOffsetMetrics = RampOffsetMetrics()
     private val widgetUpdateRunnable = object : Runnable {
         override fun run() {
             val player = mediaLibrarySession.player
@@ -131,6 +160,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
         initializeMediaLibrarySession(exoplayer)
         initializePlayerListener(exoplayer)
         initializeSleepTimer()
+        initializeCrossfade()
         setPlayer(null, exoplayer)
     }
 
@@ -330,6 +360,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
         HubSmart.attach(this)
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
+                notifyCrossfade(CrossfadeCoordinator.PrimaryEvent.Error(error.errorCodeName))
                 // A network switch (WiFi <-> mobile) surfaces here as a source/network
                 // error. Without recovery the player goes idle and stays silent until the
                 // app is restarted (issue #682). Re-prepare to resume from the current
@@ -353,6 +384,19 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // The reason decides first; the handoff seek is the only
+                // non-auto transition that must not count as a user skip.
+                val transitionSource = transitionSourceFor(
+                    isAutoReason = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
+                    promotionSeekPending = promotionSeek.pending,
+                )
+                notifyCrossfade(CrossfadeCoordinator.PrimaryEvent.TrackTransition(transitionSource))
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    notifyCrossfade(CrossfadeCoordinator.PrimaryEvent.Boundary)
+                }
+                notifyNextQueueItem()
+                notifyCrossfade(CrossfadeCoordinator.PrimaryEvent.RadioChanged(isRadioItem(mediaItem)))
+
                 // A manual change, playlist change or repeat invalidates any
                 // crossfade the audio pipeline prepared for this boundary; a
                 // natural transition (AUTO) is the boundary itself.
@@ -416,6 +460,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
 
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 Log.d(TAG, "onTimelineChanged reason=$reason")
+                notifyNextQueueItem()
                 tryApplyPlayNextFixup()
                 try {
                     ReplayGainUtil.prefetchQueueGains(player)
@@ -567,6 +612,13 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
                 // stale audio at the next boundary.
                 if (!isPlaying && !player.playWhenReady) {
                     ReplayGainUtil.getCrossfadeAudioProcessor().notifyBoundarySkip()
+                    // Only a real pause cancels the overlap; buffering keeps
+                    // playWhenReady true and must leave the fade alone.
+                    notifyCrossfade(CrossfadeCoordinator.PrimaryEvent.PlayingChanged(false))
+                    promotionSeek.clear()
+                    stopCrossfadeTicker()
+                } else if (isPlaying) {
+                    notifyCrossfade(CrossfadeCoordinator.PrimaryEvent.PlayingChanged(true))
                 }
                 Log.d(TAG, "onIsPlayingChanged " + player.currentMediaItemIndex)
                 if (!isPlaying) {
@@ -592,11 +644,28 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
                 updateWidget(player)
             }
 
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                // A real pause, even one that lands while buffering (where
+                // isPlaying never changed): the overlap must not outlive it.
+                if (!playWhenReady) {
+                    notifyCrossfade(CrossfadeCoordinator.PrimaryEvent.PlayingChanged(false))
+                    promotionSeek.clear()
+                    stopCrossfadeTicker()
+                }
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
-                // Ending or stopping playback cancels any crossfade the audio
+                // Ending, stopping or going idle cancels any crossfade the audio
                 // pipeline armed for a boundary that never comes.
                 if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
                     ReplayGainUtil.getCrossfadeAudioProcessor().notifyBoundarySkip()
+                }
+                if (playbackState == Player.STATE_ENDED) {
+                    notifyCrossfade(CrossfadeCoordinator.PrimaryEvent.Ended)
+                    promotionSeek.clear()
+                } else if (playbackState == Player.STATE_IDLE) {
+                    notifyCrossfade(CrossfadeCoordinator.PrimaryEvent.Stopped)
+                    promotionSeek.clear()
                 }
                 Log.d(TAG, "onPlaybackStateChanged")
                 super.onPlaybackStateChanged(playbackState)
@@ -617,6 +686,14 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
                 newPosition: Player.PositionInfo,
                 reason: Int
             ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    // The handoff seeks the primary itself; that seek must not
+                    // be mistaken for a user seek and cancel the promotion. It
+                    // only counts once the position actually reached the target.
+                    val isPromotionSeek = promotionSeek.onDiscontinuity(newPosition.positionMs)
+                    notifyCrossfade(CrossfadeCoordinator.PrimaryEvent.Seek(
+                        if (isPromotionSeek) SeekSource.PROMOTION else SeekSource.USER))
+                }
                 // Anything but a natural auto-transition (a seek, a manual
                 // change, a playlist edit) invalidates the prepared tail.
                 if (reason != Player.DISCONTINUITY_REASON_AUTO_TRANSITION) {
@@ -676,11 +753,17 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                notifyCrossfade(CrossfadeCoordinator.PrimaryEvent.ShuffleModeChanged(shuffleModeEnabled))
                 Preferences.setShuffleModeEnabled(shuffleModeEnabled)
             }
 
             override fun onRepeatModeChanged(repeatMode: Int) {
+                notifyCrossfade(CrossfadeCoordinator.PrimaryEvent.RepeatModeChanged(repeatMode))
                 Preferences.setRepeatMode(repeatMode)
+            }
+
+            override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+                notifyCrossfade(CrossfadeCoordinator.PrimaryEvent.SpeedChanged(playbackParameters.speed))
             }
 
             // HomeMusic: the precache waits until the playing track has loaded (QueueLoading)
@@ -689,8 +772,10 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             }
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                Log.d(TAG, "onAudioSessionIdChanged")
-                equalizerManager.attach(audioSessionId)
+                Log.d(TAG, "onAudioSessionIdChanged session=$audioSessionId")
+                if (player === exoplayer) {
+                    rebindPrimaryEqualizer(audioSessionId)
+                }
                 sendBroadcast(Intent(ACTION_EQUALIZER_UPDATED))
             }
         })
@@ -711,18 +796,546 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
     private fun initializeSleepTimer() {
         SleepTimerManager.getInstance().setServiceActionListener(object : SleepTimerManager.ServiceActionListener {
             override fun onTick(expired: Boolean) {
-                if (expired) SleepTimerManager.getInstance().startFadeOutThenPause(mediaLibrarySession.player)
+                if (expired) {
+                    cancelCrossfadeForSleepTimer()
+                    SleepTimerManager.getInstance().startFadeOutThenPause(mediaLibrarySession.player)
+                }
             }
             override fun onEndOfTrackArmed() {
-                SleepTimerManager.getInstance().armEndOfTrackFadePoller(mediaLibrarySession.player)
+                cancelCrossfadeForSleepTimer()
+                SleepTimerManager.getInstance().armEndOfTrackFadePoller(
+                    mediaLibrarySession.player
+                ) { isCrossfadeFading() }
             }
         })
         // If end-of-track was already armed when the service restarted (state
         // restored from SharedPreferences), re-arm the poller against the live player.
         if (SleepTimerManager.getInstance().isActive &&
                 SleepTimerManager.getInstance().isEndOfTrack) {
-            SleepTimerManager.getInstance().armEndOfTrackFadePoller(mediaLibrarySession.player)
+            SleepTimerManager.getInstance().armEndOfTrackFadePoller(
+                mediaLibrarySession.player
+            ) { isCrossfadeFading() }
         }
+    }
+
+    /**
+     * The sleep timer and the crossfade both drive player.volume. While the
+     * timer is armed or its fade-out owns the volume, the crossfade must stay
+     * out of the way.
+     */
+    private fun sleepTimerControlsCrossfade(): Boolean {
+        val timer = SleepTimerManager.getInstance()
+        return timer.isActive || timer.isFadingOut()
+    }
+
+    private fun isCrossfadeFading(): Boolean = crossfadeCoordinator?.isFading == true
+
+    /**
+     * Cancels any active crossfade (including PROMOTING), restores the primary
+     * volume and stops the tail so the sleep timer can take over the fade.
+     */
+    private fun cancelCrossfadeForSleepTimer() {
+        lastCrossfadeSleepTimerActive = true
+        val coordinator = crossfadeCoordinator
+        if (coordinator != null && coordinator.state != CrossfadeCoordinator.State.DONE) {
+            dispatchCrossfade(
+                coordinator,
+                CrossfadeCoordinator.PrimaryEvent.SleepTimerChanged(true),
+            )
+        }
+        scheduleCrossfadeTick()
+    }
+
+    /** Drops a running overlap when the session player moves to another output. */
+    private fun cancelCrossfadeForRouteChange() {
+        val coordinator = crossfadeCoordinator
+        if (coordinator != null) {
+            dispatchCrossfade(coordinator, CrossfadeCoordinator.PrimaryEvent.Stopped)
+        }
+        promotionSeek.clear()
+        stopCrossfadeTicker()
+        releaseTailPlayer()
+    }
+
+    // -------------------------------------------------------------------------
+    // True overlapping crossfade
+    // -------------------------------------------------------------------------
+
+    private fun initializeCrossfade() {
+        lastCrossfadeSleepTimerActive = sleepTimerControlsCrossfade()
+        crossfadeCoordinator = createCrossfadeCoordinator().also {
+            it.onPrimaryEvent(
+                CrossfadeCoordinator.PrimaryEvent.SleepTimerChanged(lastCrossfadeSleepTimerActive)
+            )
+        }
+    }
+
+    private fun createCrossfadeCoordinator(): CrossfadeCoordinator = CrossfadeCoordinator(
+        tail = ExoPlayerTailPlayback(),
+        // The coordinator requires a positive fade; 0 means the feature is off
+        // and shouldArm rejects it through the preference gate anyway.
+        fadeDurationMs = Preferences.getCrossfadeDurationSeconds().coerceAtLeast(1) * 1000L,
+        crossfadeEnabled = { Preferences.isTrueCrossfadeEnabled() },
+        primaryVolume = PrimaryVolume { volume -> exoplayer.volume = volume.coerceIn(0f, 1f) },
+        handoff = PrimaryPlayerHandoff(),
+        nextItem = { nextQueueItem() },
+        nextItemDurationMs = { nextQueueItem()?.knownDurationMs() },
+    )
+
+    /** Queue item duration from its extras (seconds), or null when it is unknown. */
+    private fun MediaItem.knownDurationMs(): Long? {
+        val seconds = mediaMetadata.extras?.getInt("duration", 0) ?: 0
+        return if (seconds > 0) seconds * 1000L else null
+    }
+
+    private fun crossfadeAvailable(): Boolean =
+        ::exoplayer.isInitialized && ::mediaLibrarySession.isInitialized &&
+            mediaLibrarySession.player === exoplayer
+
+    /**
+     * Forwards a fact to the coordinator. A finished coordinator is terminal,
+     * so the next boundary gets a fresh one, seeded with the current player facts.
+     */
+    private fun notifyCrossfade(event: CrossfadeCoordinator.PrimaryEvent) {
+        if (!crossfadeAvailable()) return
+        dispatchCrossfade(freshCrossfadeCoordinator(), event)
+        scheduleCrossfadeTick()
+    }
+
+    /** Forwards an event and logs why it cancelled an active fade. */
+    private fun dispatchCrossfade(
+        coordinator: CrossfadeCoordinator,
+        event: CrossfadeCoordinator.PrimaryEvent,
+    ) {
+        val stateBefore = coordinator.state
+        val primaryBefore = if (::exoplayer.isInitialized) exoplayer.currentPosition else -1L
+        val tailBefore = tailExoPlayer?.currentPosition
+        coordinator.onPrimaryEvent(event)
+        if (stateBefore == CrossfadeCoordinator.State.PROMOTING &&
+            coordinator.state != CrossfadeCoordinator.State.PROMOTING
+        ) {
+            promotionSeek.clear()
+        }
+        if (stateBefore != CrossfadeCoordinator.State.IDLE &&
+            coordinator.state == CrossfadeCoordinator.State.IDLE
+        ) {
+            Log.d(TAG, "crossfade cancelled: reason=${coordinator.lastCancelReason} from=$stateBefore " +
+                "tick=#$crossfadeTickNumber primary=$primaryBefore tail=$tailBefore")
+        }
+    }
+
+    private fun freshCrossfadeCoordinator(): CrossfadeCoordinator {
+        val current = crossfadeCoordinator
+        if (current != null && current.state != CrossfadeCoordinator.State.DONE) return current
+        val fresh = createCrossfadeCoordinator()
+        crossfadeCoordinator = fresh
+        seedCrossfadeFacts(fresh)
+        return fresh
+    }
+
+    private fun seedCrossfadeFacts(coordinator: CrossfadeCoordinator) {
+        val player = mediaLibrarySession.player
+        // playWhenReady, not isPlaying: buffering is not a pause.
+        coordinator.onPrimaryEvent(CrossfadeCoordinator.PrimaryEvent.PlayingChanged(player.playWhenReady))
+        coordinator.onPrimaryEvent(nextQueueItemEvent())
+        coordinator.onPrimaryEvent(CrossfadeCoordinator.PrimaryEvent.RadioChanged(isRadioItem(player.currentMediaItem)))
+        coordinator.onPrimaryEvent(CrossfadeCoordinator.PrimaryEvent.SpeedChanged(player.playbackParameters.speed))
+        lastCrossfadeSleepTimerActive = sleepTimerControlsCrossfade()
+        coordinator.onPrimaryEvent(CrossfadeCoordinator.PrimaryEvent.SleepTimerChanged(lastCrossfadeSleepTimerActive))
+    }
+
+    private val crossfadeTickRunnable: Runnable = object : Runnable {
+        override fun run() {
+            crossfadeTick.onRan()
+            if (serviceDestroyed || !crossfadeAvailable()) return
+
+            crossfadeTickNumber++
+            val coordinator = freshCrossfadeCoordinator()
+            val player = mediaLibrarySession.player
+            syncCrossfadeFacts(coordinator)
+
+            val positionMs = player.currentPosition
+            val durationMs = player.duration.coerceAtLeast(0L)
+            armSmartFadeOutForTrackEnd(positionMs, durationMs)
+            val stateBefore = coordinator.state
+            coordinator.tick(positionMs, durationMs)
+            logCrossfadeTick(coordinator, stateBefore, positionMs)
+
+            if (coordinator.state != CrossfadeCoordinator.State.PROMOTING) {
+                promotionSeek.clear()
+            }
+
+            scheduleCrossfadeTick()
+        }
+    }
+
+    /**
+     * With the overlapping crossfade off and the smart fade on, arms the
+     * primary pipeline's fade-out once the remaining time fits in the
+     * configured fade. The ramp then ends with the track instead of starting
+     * at end-of-stream.
+     */
+    private fun armSmartFadeOutForTrackEnd(positionMs: Long, durationMs: Long) {
+        if (durationMs <= 0) return
+        if (!CrossfadeMath.primarySmartFadeEnabled(
+                Preferences.getCrossfadeEnabled(),
+                Preferences.isTrueCrossfadeEnabled()
+            )
+        ) return
+        val fadeMs = Preferences.getCrossfadeDurationSeconds() * 1000L
+        if (fadeMs <= 0) return
+        val remainingMs = durationMs - positionMs
+        if (remainingMs in 1..fadeMs) {
+            ReplayGainUtil.getAudioProcessor().armFadeOutForRemainingMs(remainingMs)
+        }
+    }
+
+    private fun scheduleCrossfadeTick() {
+        if (serviceDestroyed) return
+        val delayMs = crossfadeCoordinator?.nextTickDelayMs() ?: return
+        crossfadeTick.schedule(delayMs)
+    }
+
+    private fun stopCrossfadeTicker() {
+        crossfadeTick.stop()
+    }
+
+    private fun syncCrossfadeFacts(coordinator: CrossfadeCoordinator) {
+        val sleepTimerActive = sleepTimerControlsCrossfade()
+        if (sleepTimerActive != lastCrossfadeSleepTimerActive) {
+            lastCrossfadeSleepTimerActive = sleepTimerActive
+            coordinator.onPrimaryEvent(CrossfadeCoordinator.PrimaryEvent.SleepTimerChanged(sleepTimerActive))
+        }
+    }
+
+    private fun logCrossfadeTick(
+        coordinator: CrossfadeCoordinator,
+        stateBefore: CrossfadeCoordinator.State,
+        positionMs: Long,
+    ) {
+        val state = coordinator.state
+        val tailPositionMs = tailExoPlayer?.currentPosition ?: 0L
+        val currentOffsetMs = abs(positionMs - tailPositionMs)
+
+        if (state == CrossfadeCoordinator.State.PROMOTING) {
+            if (stateBefore != CrossfadeCoordinator.State.PROMOTING) {
+                gainMismatchLogged = false
+                lastResidualDriftMs = null
+                lastLoggedRampStartMs = null
+                lastLoggedRampEndMs = null
+            }
+            Log.d(TAG, "crossfade tick #$crossfadeTickNumber promotion primary=$positionMs " +
+                "tail=$tailPositionMs drift=${currentOffsetMs}ms " +
+                "seekLead=${seekLag.leadMs}ms lastSeekLag=${seekLag.lastSeekLagMs}ms")
+            logPromotionGainMismatch()
+            val residualDriftMs = coordinator.residualDriftMs
+            if (residualDriftMs != null && residualDriftMs != lastResidualDriftMs) {
+                lastResidualDriftMs = residualDriftMs
+                Log.w(TAG, "crossfade tick #$crossfadeTickNumber promotion resync limit " +
+                    "reached, residual drift=${residualDriftMs}ms")
+            }
+        }
+
+        val rampStartMs = coordinator.offsetAtRampStartMs
+        val rampEndMs = coordinator.offsetAtRampEndMs
+        if (rampStartMs != null && rampStartMs != lastLoggedRampStartMs) {
+            lastLoggedRampStartMs = rampStartMs
+            // The maximum belongs to the ramp only: restart it when it starts.
+            rampOffsetMetrics.onRampStarted()
+            Log.d(TAG, "crossfade tick #$crossfadeTickNumber ramp start " +
+                "offset=$rampStartMs ms seekLagMs=${seekLag.lastSeekLagMs} " +
+                "lead=${seekLag.leadMs}ms")
+        }
+        rampOffsetMetrics.observe(
+            offsetMs = currentOffsetMs,
+            rampStarted = rampStartMs != null,
+            rampEnded = rampEndMs != null,
+        )
+        if (rampEndMs != null && rampEndMs != lastLoggedRampEndMs) {
+            lastLoggedRampEndMs = rampEndMs
+            val maxOffsetMs = rampOffsetMetrics.maxOffsetMs
+            Log.d(TAG, "crossfade tick #$crossfadeTickNumber ramp end " +
+                "offsetAtRampStart=$rampStartMs ms offsetAtRampEnd=$rampEndMs ms " +
+                "maxOffset=$maxOffsetMs ms seekLagMs=${seekLag.lastSeekLagMs} " +
+                "lead=${seekLag.leadMs}ms")
+            if (maxOffsetMs > CROSSFADE_GO_NO_GO_OFFSET_MS) {
+                Log.w(TAG, "crossfade go/no-go FAILED: max ramp offset " +
+                    "$maxOffsetMs ms > $CROSSFADE_GO_NO_GO_OFFSET_MS ms")
+            } else {
+                Log.d(TAG, "crossfade go/no-go ok: max ramp offset $maxOffsetMs ms")
+            }
+        }
+
+        if (state != stateBefore) {
+            val reason = if (state == CrossfadeCoordinator.State.IDLE) {
+                " reason=${coordinator.lastCancelReason}"
+            } else {
+                ""
+            }
+            Log.d(TAG, "crossfade tick #$crossfadeTickNumber $stateBefore -> $state$reason " +
+                "at $positionMs ms (tail=$tailPositionMs ms)")
+        }
+    }
+
+    /**
+     * The two players render the same item during promotion, so their effective
+     * gains must match at the boundary. Warn once when they do not.
+     */
+    private fun logPromotionGainMismatch() {
+        if (gainMismatchLogged) return
+        if (exoplayer.currentMediaItem?.mediaId != tailMediaId) return
+        val tailGain = tailReplayGainProcessor?.targetGainLinear ?: return
+        val primaryGain = ReplayGainUtil.getAudioProcessor().targetGainLinear
+        if (abs(tailGain - primaryGain) > CROSSFADE_GAIN_MISMATCH_THRESHOLD) {
+            gainMismatchLogged = true
+            Log.w(TAG, "crossfade gain mismatch at boundary: tail=$tailGain primary=$primaryGain")
+        }
+    }
+
+    private fun nextQueueItem(): MediaItem? {
+        if (!::exoplayer.isInitialized) return null
+        val index = exoplayer.nextMediaItemIndex
+        if (index == C.INDEX_UNSET) return null
+        return exoplayer.getMediaItemAt(index)
+    }
+
+    private fun notifyNextQueueItem() {
+        notifyCrossfade(nextQueueItemEvent())
+    }
+
+    private fun nextQueueItemEvent(): CrossfadeCoordinator.PrimaryEvent.NextItemChanged {
+        val index = if (::exoplayer.isInitialized) exoplayer.nextMediaItemIndex else C.INDEX_UNSET
+        val item = if (index == C.INDEX_UNSET) null else exoplayer.getMediaItemAt(index)
+        return CrossfadeCoordinator.PrimaryEvent.NextItemChanged(
+            hasNextItem = item != null,
+            mediaId = item?.mediaId,
+            isRadio = isRadioItem(item),
+        )
+    }
+
+    private fun isRadioItem(item: MediaItem?): Boolean {
+        if (item == null) return false
+        if (item.mediaMetadata.extras?.getString("type") == Constants.MEDIA_TYPE_RADIO) return true
+        return item.mediaId.startsWith("ir-")
+    }
+
+    /** The tail player, created on first use and released after every fade. */
+    private fun getOrCreateTailPlayer(): ExoPlayer {
+        tailExoPlayer?.let { return it }
+
+        // Its own ReplayGain processor: the tail applies the incoming track's
+        // effective gain, and must not run the primary's smart fade or the
+        // crossfade processor.
+        val processor = ReplayGainAudioProcessor()
+        processor.configureCrossfade(false, 0, CrossfadeMath.QUIET_TAIL_THRESHOLD_RMS)
+        tailReplayGainProcessor = processor
+
+        val player = ExoPlayer.Builder(this)
+            .setRenderersFactory(getTailRenderersFactory(processor))
+            .setMediaSourceFactory(getMediaSourceFactory())
+            // No audio focus: the tail plays alongside the primary during the overlap.
+            .setAudioAttributes(AudioAttributes.DEFAULT, false)
+            // No noisy handling and no MediaSession for the tail.
+            .setHandleAudioBecomingNoisy(false)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setLoadControl(QueueLoading.loadControl())
+            .build()
+        player.volume = 0f
+        tailExoPlayer = player
+        val listener = object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                Log.d(TAG, "tail onAudioSessionIdChanged session=$audioSessionId")
+                rebindTailEqualizer(audioSessionId)
+            }
+        }
+        tailAudioSessionListener = listener
+        player.addListener(listener)
+        attachTailEqualizer(player)
+        Log.d(TAG, "crossfade tail player created")
+        return player
+    }
+
+    private fun getTailRenderersFactory(processor: ReplayGainAudioProcessor): DefaultRenderersFactory {
+        val extensionRendererMode = if (DownloadUtil.useExtensionRenderers())
+            DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+        else
+            DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+
+        return object : DefaultRenderersFactory(this) {
+            init {
+                setExtensionRendererMode(extensionRendererMode)
+            }
+
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    // Only the tail's own ReplayGain: no CrossfadeAudioProcessor,
+                    // so the incoming track is not faded twice.
+                    .setAudioProcessors(arrayOf<androidx.media3.common.audio.AudioProcessor>(processor))
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .build()
+            }
+        }
+    }
+
+    private fun releaseTailPlayer() {
+        val player = tailExoPlayer
+        val listener = tailAudioSessionListener
+        if (player != null && listener != null) {
+            player.removeListener(listener)
+        }
+        tailAudioSessionListener = null
+        releaseTailEqualizer()
+        player?.release()
+        tailExoPlayer = null
+        tailReplayGainProcessor = null
+        tailMediaId = null
+        tailQueueIndex = C.INDEX_UNSET
+    }
+
+    private inner class ExoPlayerTailPlayback : TailPlayback {
+        override fun prepare(item: MediaItem, startPositionMs: Long) {
+            val player = getOrCreateTailPlayer()
+            tailMediaId = item.mediaId
+            // Remembered so the handoff can tell which queue entry the tail
+            // plays: mediaId alone is not unique in a queue with duplicates.
+            tailQueueIndex = exoplayer.nextMediaItemIndex
+            player.setMediaItem(item, startPositionMs)
+            player.playWhenReady = false
+            player.volume = 0f
+            // Same time-stretch settings as the primary, so the two players
+            // stay in step during the overlap.
+            player.playbackParameters = exoplayer.playbackParameters
+            player.prepare()
+            // Effective linear gain of the incoming track: queue ReplayGain
+            // data when present, preamp otherwise.
+            tailReplayGainProcessor?.setGainImmediateLinear(ReplayGainUtil.getNextTrackLinearGain(exoplayer))
+        }
+
+        override fun start() {
+            val player = tailExoPlayer ?: return
+            player.playbackParameters = exoplayer.playbackParameters
+            player.play()
+        }
+
+        override fun isReady(): Boolean =
+            tailExoPlayer?.playbackState == Player.STATE_READY
+
+        override fun hasEnded(): Boolean =
+            tailExoPlayer?.playbackState == Player.STATE_ENDED
+
+        override fun setVolume(volume: Float) {
+            tailExoPlayer?.volume = volume.coerceIn(0f, 1f)
+        }
+
+        override fun stop() {
+            tailExoPlayer?.stop()
+        }
+
+        override fun release() {
+            releaseTailPlayer()
+        }
+
+        override fun positionMs(): Long = tailExoPlayer?.currentPosition ?: 0L
+    }
+
+    private inner class PrimaryPlayerHandoff : PrimaryHandoff {
+        override fun seekTo(positionMs: Long) {
+            val tailIndex = tailMediaItemIndex()
+            if (tailIndex == C.INDEX_UNSET) {
+                // Never seek into whatever happens to be current: the tail's
+                // item is gone or ambiguous, so the promotion has nothing to
+                // hand over.
+                Log.w(TAG, "crossfade handoff: tail item $tailMediaId gone or ambiguous, cancelling")
+                promotionSeek.clear()
+                crossfadeCoordinator?.cancel(CrossfadeCoordinator.CancelReason.TAIL_ITEM_GONE)
+                return
+            }
+            // Aim ahead of the tail by the buffering lead, otherwise the target
+            // moves away while the primary is still filling. Never aim past the
+            // incoming item's end: the player clamps such a seek, and the
+            // clamped position would then look like a user seek.
+            val tailDurationMs = knownTailDurationMs()
+            val requestedMs = seekLag.targetFor(positionMs)
+            val targetMs = if (tailDurationMs != null) {
+                requestedMs.coerceIn(0L, tailDurationMs)
+            } else {
+                requestedMs
+            }
+            val positionBeforeSeek = exoplayer.currentPosition
+            val issuedAtMs = SystemClock.elapsedRealtime()
+            promotionSeek.onIssued(targetMs)
+            exoplayer.seekTo(tailIndex, targetMs)
+            seekLag.onSeekIssued(issuedAtMs, positionBeforeSeek)
+            Log.d(TAG, "crossfade handoff seek: index=$tailIndex tail=$positionMs " +
+                "lead=${seekLag.leadMs} target=$targetMs")
+        }
+
+        override fun isReady(): Boolean {
+            if (exoplayer.playbackState != Player.STATE_READY || exoplayer.isLoading) return false
+            seekLag.onPositionObserved(SystemClock.elapsedRealtime(), exoplayer.currentPosition)
+                ?.let { lagMs ->
+                    Log.d(TAG, "crossfade seek lag measured: ${lagMs}ms, " +
+                        "lead=${seekLag.leadMs}ms")
+                }
+            // Readiness is decided by the position actually reaching the target,
+            // not by the first seek event that happens to arrive.
+            return promotionSeek.onPositionObserved(exoplayer.currentPosition)
+        }
+    }
+
+    /**
+     * Index of the tail's item in the primary queue, or unset when it is gone
+     * or ambiguous. The index remembered at prepare is preferred; after a queue
+     * edit a unique mediaId elsewhere is accepted. Two candidates are
+     * ambiguous: seeking into the wrong one would move playback to another
+     * occurrence of the same track.
+     */
+    private fun tailMediaItemIndex(): Int {
+        val mediaId = tailMediaId ?: return C.INDEX_UNSET
+        val count = exoplayer.mediaItemCount
+        if (count == 0) return C.INDEX_UNSET
+        if (tailQueueIndex in 0 until count &&
+            exoplayer.getMediaItemAt(tailQueueIndex).mediaId == mediaId
+        ) {
+            return tailQueueIndex
+        }
+        val currentIndex = exoplayer.currentMediaItemIndex
+        // Before the handoff seek the primary still plays the outgoing item, so
+        // a fallback onto the current one means a duplicate or a removed tail.
+        // After the seek the current item is the tail itself (resync).
+        val alreadySeeked = promotionSeek.targetMs != 0L
+        var found = C.INDEX_UNSET
+        for (index in 0 until count) {
+            if (exoplayer.getMediaItemAt(index).mediaId != mediaId) continue
+            if (index == currentIndex && !alreadySeeked) continue
+            if (found != C.INDEX_UNSET) return C.INDEX_UNSET
+            found = index
+        }
+        if (found != C.INDEX_UNSET) tailQueueIndex = found
+        return found
+    }
+
+    /**
+     * Duration of the incoming item: exact once the tail player knows it,
+     * otherwise from the queue item's extras. Null when unknown.
+     */
+    private fun knownTailDurationMs(): Long? {
+        val tailDuration = tailExoPlayer?.duration
+        if (tailDuration != null && tailDuration > 0 && tailDuration != C.TIME_UNSET) {
+            return tailDuration
+        }
+        val mediaId = tailMediaId ?: return null
+        val count = exoplayer.mediaItemCount
+        for (index in 0 until count) {
+            val item = exoplayer.getMediaItemAt(index)
+            if (item.mediaId == mediaId) return item.knownDurationMs()
+        }
+        return null
     }
 
     open fun onInstantMix(session: MediaSession, onComplete: Runnable? = null) {
@@ -744,6 +1357,10 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
 
     fun setPlayer(oldPlayer: Player?, newPlayer: Player) {
         if (oldPlayer === newPlayer) return
+        // A route change (Cast/UPnP) must not leave the overlap running on the
+        // old output: cancel it, restore the primary volume and free the tail
+        // before the session player is swapped.
+        cancelCrossfadeForRouteChange()
         if (oldPlayer != null) {
             val currentQueue = getQueueFromPlayer(oldPlayer)
             val currentIndex = oldPlayer.currentMediaItemIndex
@@ -798,6 +1415,10 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
     }
 
     open fun releasePlayers() {
+        stopCrossfadeTicker()
+        crossfadeCoordinator = null
+        promotionSeek.clear()
+        releaseTailPlayer()
         exoplayer.release()
     }
 
@@ -842,7 +1463,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
         MediaServiceExtensionRegistry.handler = null
         FavoriteRegistry.onChange = null
         releaseNetworkCallback()
-        equalizerManager.release(exoplayer.audioSessionId)
+        equalizerManager.release(primaryEqualizerSessionId ?: exoplayer.audioSessionId)
         ReplayGainUtil.release()
         stopWidgetUpdates()
         stopRadioHeaderChecks()
@@ -897,31 +1518,127 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
     }
 
     private fun initializeEqualizer() {
-
-        val equalizerBackend: EqualizerBackend =
-            when (Preferences.getSelectedEqualizer()) {
-            1 -> BuiltinBackend()
-            2 -> ExternalBackend()
-            else -> DefaultBackend()
-        }
-
-        equalizerManager = EqualizerManager(equalizerBackend, baseContext)
-        equalizerManager.attach(exoplayer.audioSessionId)
+        equalizerManager = CompositeEqualizerManager(createEqualizerBackend(), baseContext)
+        primaryEqualizerSessionId = exoplayer.audioSessionId
+        attachEqualizerSession(equalizerManager, exoplayer.audioSessionId, "primary")
         sendBroadcast(Intent(ACTION_EQUALIZER_UPDATED))
     }
 
     fun reloadEqualizer() {
-        equalizerManager.release(exoplayer.audioSessionId)
+        val previousPrimarySession = primaryEqualizerSessionId ?: exoplayer.audioSessionId
+        releaseEqualizerSession(equalizerManager, previousPrimarySession, "primary")
+        releaseTailEqualizer()
+        equalizerManager = CompositeEqualizerManager(createEqualizerBackend(), baseContext)
+        primaryEqualizerSessionId = exoplayer.audioSessionId
+        attachEqualizerSession(equalizerManager, exoplayer.audioSessionId, "primary")
+        tailExoPlayer?.let { attachTailEqualizer(it) }
+        sendBroadcast(Intent(ACTION_RELOAD_EQUALIZER))
+    }
 
-        val backend: EqualizerBackend = when (Preferences.getSelectedEqualizer()) {
+    private fun createEqualizerBackend(): EqualizerBackend =
+        when (Preferences.getSelectedEqualizer()) {
             1 -> BuiltinBackend()
             2 -> ExternalBackend()
             else -> DefaultBackend()
         }
 
-        equalizerManager = EqualizerManager(backend, baseContext)
-        equalizerManager.attach(exoplayer.audioSessionId)
-        sendBroadcast(Intent(ACTION_RELOAD_EQUALIZER))
+    /**
+     * A second session needs its own backend instance: backends keep their
+     * Equalizer state without a session id. ExternalBackend is system-wide and
+     * not guaranteed to handle a second session, so the tail is left unbound
+     * there to keep the primary effect intact.
+     */
+    private fun createTailEqualizerBackend(): EqualizerBackend? =
+        when (Preferences.getSelectedEqualizer()) {
+            1 -> BuiltinBackend()
+            2 -> null
+            else -> DefaultBackend()
+        }
+
+    private fun attachEqualizerSession(
+        manager: EqualizerManager,
+        audioSessionId: Int,
+        role: String
+    ): Boolean {
+        val attached = manager.attach(audioSessionId)
+        val selected = Preferences.getSelectedEqualizer()
+        val backend = when (selected) {
+            1 -> "builtin"
+            2 -> "external"
+            else -> "default"
+        }
+        Log.d(TAG, "equalizer attach $role session=$audioSessionId backend=$backend attached=$attached")
+        if (!attached) {
+            val reason = when {
+                audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId == -1 ->
+                    "audio session not ready"
+                selected == 2 -> "external backend refused the session"
+                selected == 0 -> "default backend does not attach"
+                else -> "backend refused the session (exception logged by the backend)"
+            }
+            Log.w(TAG, "equalizer attach $role failed: $reason")
+        }
+        return attached
+    }
+
+    private fun releaseEqualizerSession(
+        manager: EqualizerManager,
+        audioSessionId: Int,
+        role: String
+    ) {
+        manager.release(audioSessionId)
+        Log.d(TAG, "equalizer release $role session=$audioSessionId")
+    }
+
+    private fun rebindPrimaryEqualizer(audioSessionId: Int) {
+        if (!::equalizerManager.isInitialized) return
+        val previous = primaryEqualizerSessionId
+        if (previous != null && previous != audioSessionId) {
+            releaseEqualizerSession(equalizerManager, previous, "primary")
+        }
+        primaryEqualizerSessionId = audioSessionId
+        attachEqualizerSession(equalizerManager, audioSessionId, "primary")
+    }
+
+    private fun attachTailEqualizer(player: Player) {
+        if (!::equalizerManager.isInitialized) return
+        val backend = createTailEqualizerBackend()
+        if (backend == null) {
+            Log.d(TAG, "equalizer tail skipped: external backend is global")
+            return
+        }
+        val manager = EqualizerManager(backend, baseContext)
+        val sessionId = player.audioSessionId
+        tailEqualizerManager = manager
+        tailEqualizerSessionId = sessionId
+        if (attachEqualizerSession(manager, sessionId, "tail")) {
+            equalizerManager.addSession(manager)
+        }
+    }
+
+    private fun rebindTailEqualizer(audioSessionId: Int) {
+        val manager = tailEqualizerManager ?: return
+        val previous = tailEqualizerSessionId
+        if (previous != null && previous != audioSessionId) {
+            releaseEqualizerSession(manager, previous, "tail")
+        }
+        tailEqualizerSessionId = audioSessionId
+        if (attachEqualizerSession(manager, audioSessionId, "tail")) {
+            equalizerManager.addSession(manager)
+        } else {
+            equalizerManager.removeSession(manager)
+        }
+    }
+
+    private fun releaseTailEqualizer() {
+        val manager = tailEqualizerManager ?: return
+        val sessionId = tailEqualizerSessionId ?: tailExoPlayer?.audioSessionId ?: 0
+        releaseEqualizerSession(manager, sessionId, "tail")
+        if (::equalizerManager.isInitialized) {
+            equalizerManager.removeSession(manager)
+        }
+        tailEqualizerManager = null
+        tailEqualizerSessionId = null
     }
 
     private fun initializeMediaLibrarySession(player: Player) {
@@ -1314,6 +2031,8 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
 }
 
 private const val WIDGET_UPDATE_INTERVAL_MS = 1000L
+private const val CROSSFADE_GAIN_MISMATCH_THRESHOLD = 0.05f
+private const val CROSSFADE_GO_NO_GO_OFFSET_MS = 30L
 
 /**
  * Windows whose artwork is worth prewarming when the timeline changes: the current item and

@@ -80,12 +80,16 @@ public class ReplayGainUtil {
      */
     public static void configureCrossfadeFromPreferences() {
         int seconds = Preferences.getCrossfadeDurationSeconds();
+        // While the coordinator owns the overlap, the primary must neither run
+        // its smart fade nor the in-pipeline crossfade processor.
+        boolean primarySmartFade = CrossfadeMath.primarySmartFadeEnabled(
+                Preferences.getCrossfadeEnabled(), Preferences.isTrueCrossfadeEnabled());
         audioProcessor.configureCrossfade(
-                Preferences.getCrossfadeEnabled(),
+                primarySmartFade,
                 seconds,
                 CrossfadeMath.QUIET_TAIL_THRESHOLD_RMS);
         crossfadeProcessor.configureCrossfade(
-                Preferences.isTrueCrossfadeEnabled(),
+                false,
                 seconds,
                 CrossfadeMath.QUIET_TAIL_THRESHOLD_RMS);
     }
@@ -645,6 +649,33 @@ public class ReplayGainUtil {
         }
 
         return Math.max(-60f, Math.min(15f, totalGain));
+    }
+
+    /**
+     * Effective linear gain for the next queue item: its ReplayGain data when
+     * available, the preamp otherwise. The crossfade tail player uses it so the
+     * incoming track plays at the level the primary would use.
+     */
+    public static float getNextTrackLinearGain(Player player) {
+        int nextIndex = player.getNextMediaItemIndex();
+        List<ReplayGain> gains = null;
+        if (nextIndex != C.INDEX_UNSET) {
+            MediaItem nextItem = player.getMediaItemAt(nextIndex);
+            if (nextItem != null && nextItem.mediaId != null) {
+                ReplayGainInfo serverInfo = extractServerInfo(nextItem);
+                gains = serverInfo != null
+                        ? serverInfoToGains(serverInfo)
+                        : gainDataMap.get(nextItem.mediaId);
+            }
+        }
+        float gain = gains != null ? resolveGainForNextTrack(player, gains) : 0f;
+        float peak = gains != null ? resolvePeakForNextTrack(player, gains) : 0f;
+        return dbToLinear(computeTotalGain(gain, peak));
+    }
+
+    private static float dbToLinear(float db) {
+        db = Math.max(-60f, Math.min(15f, db));
+        return (float) Math.pow(10.0, db / 20.0);
     }
 
     /**

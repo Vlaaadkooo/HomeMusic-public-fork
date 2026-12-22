@@ -24,6 +24,7 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
 
     private static final String TAG = "RGAudioProcessor";
     private static final float RAMP_DURATION_SECONDS = 0.01f; // 10 ms
+    private static final int DEFAULT_CHANNEL_COUNT = 2;
 
     private volatile float targetGainLinear = 1.0f;
 
@@ -114,10 +115,19 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
 
     private int sampleRateHz = 44100;
 
+    private int channelCount = DEFAULT_CHANNEL_COUNT;
+
     // Fade-out envelope (1 -> 0), armed when the current stream ends loudly.
     private boolean fadeOutActive = false;
     private int fadeOutFramesDone = 0;
     private int fadeOutTotalFrames = 0;
+    // Holds the envelope at zero after a completed fade-out until the next
+    // flush, so an imprecise remaining-length estimate cannot jump back to 1.
+    private boolean fadeOutHeldAtZero = false;
+    // Set once a fade-out has been scheduled from the known remaining track
+    // length. It stays set after the ramp completes so onQueueEndOfStream()
+    // does not arm a second fade for the same track.
+    private boolean fadeOutArmedForTrackEnd = false;
 
     // Fade-in envelope (0 -> 1), armed on a real track boundary.
     private boolean fadeInActive = false;
@@ -149,6 +159,24 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
         baselineGainLinear = linear;
         hasPendingFlushGain = false;
         Log.d(TAG, "setGainImmediate: " + gainDb + " dB -> linear=" + linear);
+    }
+
+    /**
+     * Sets the gain from an already linear multiplier. Used by the crossfade
+     * tail player, which is configured with the incoming track's effective
+     * linear gain instead of a dB value.
+     */
+    public void setGainImmediateLinear(float linearGain) {
+        float linear = Math.max(dbToLinear(-60f), Math.min(dbToLinear(15f), linearGain));
+        targetGainLinear = linear;
+        baselineGainLinear = linear;
+        hasPendingFlushGain = false;
+        Log.d(TAG, "setGainImmediateLinear: linear=" + linear);
+    }
+
+    /** Current target gain as a linear multiplier, for crossfade diagnostics. */
+    public float getTargetGainLinear() {
+        return targetGainLinear;
     }
 
     public void clearPendingGain() {
@@ -186,7 +214,11 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
         rampTotalFrames = Math.max(1,
                 (int) (inputAudioFormat.sampleRate * RAMP_DURATION_SECONDS));
         sampleRateHz = inputAudioFormat.sampleRate;
-        rmsBlockFrames = Math.max(1, Math.round(sampleRateHz * RMS_BLOCK_SECONDS));
+        channelCount = Math.max(1, inputAudioFormat.channelCount);
+        // accumulateRms() sees one value per channel sample, so the block
+        // length must be counted in samples too, not in frames.
+        rmsBlockFrames = Math.max(1,
+                Math.round(sampleRateHz * RMS_BLOCK_SECONDS * channelCount));
         resetRollingRms();
         // Only arm the gapless-promotion flag when an end-of-stream is already
         // pending. This is the signature of a format-changing gapless transition:
@@ -276,6 +308,13 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
 
         if (!crossfadeEnabled) return;
 
+        if (fadeOutArmedForTrackEnd) {
+            // A fade-out was already scheduled from the remaining track length;
+            // do not re-arm it or restart its ramp at end-of-stream.
+            Log.d(TAG, "onQueueEndOfStream: fade-out already armed for track end");
+            return;
+        }
+
         float rms = getRollingRms();
         if (!CrossfadeMath.isQuietTail(rms, quietTailThresholdRms)) {
             armFadeOut(rms);
@@ -353,40 +392,107 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
     }
 
     private void process16Bit(ByteBuffer in, ByteBuffer out) {
-        while (in.remaining() >= 2) {
-            float gain = advanceGain();
-            short sample = in.getShort();
+        int bytesPerFrame = channelCount * 2;
+        while (in.remaining() >= bytesPerFrame) {
+            float frameGain = advanceGain();
             if (crossfadeEnabled) {
-                accumulateRms(sample / 32768f);
-                gain *= advanceCrossfadeEnvelope();
+                frameGain *= advanceCrossfadeEnvelope();
             }
-            float adjusted = sample * gain;
-            if (adjusted > Short.MAX_VALUE) adjusted = Short.MAX_VALUE;
-            else if (adjusted < Short.MIN_VALUE) adjusted = Short.MIN_VALUE;
-            out.putShort((short) adjusted);
+            for (int channel = 0; channel < channelCount; channel++) {
+                short sample = in.getShort();
+                if (crossfadeEnabled) {
+                    accumulateRms(sample / 32768f);
+                }
+                float adjusted = sample * frameGain;
+                if (adjusted > Short.MAX_VALUE) adjusted = Short.MAX_VALUE;
+                else if (adjusted < Short.MIN_VALUE) adjusted = Short.MIN_VALUE;
+                out.putShort((short) adjusted);
+            }
         }
+        // Drop a trailing partial frame: Input must be fully consumed, or
+        // DefaultAudioSink re-queues the same buffer and spins forever.
+        in.position(in.limit());
     }
 
     private void processFloat(ByteBuffer in, ByteBuffer out) {
-        while (in.remaining() >= 4) {
-            float gain = advanceGain();
-            float sample = in.getFloat();
+        int bytesPerFrame = channelCount * 4;
+        while (in.remaining() >= bytesPerFrame) {
+            float frameGain = advanceGain();
             if (crossfadeEnabled) {
-                accumulateRms(sample);
-                gain *= advanceCrossfadeEnvelope();
+                frameGain *= advanceCrossfadeEnvelope();
             }
-            out.putFloat(sample * gain);
+            for (int channel = 0; channel < channelCount; channel++) {
+                float sample = in.getFloat();
+                if (crossfadeEnabled) {
+                    accumulateRms(sample);
+                }
+                out.putFloat(sample * frameGain);
+            }
         }
+        // Drop a trailing partial frame (see process16Bit).
+        in.position(in.limit());
+    }
+
+    /**
+     * Arms a fade-out that fits within the frames remaining in the current
+     * track. If the track has more frames left than the configured fade
+     * duration, the call is ignored: fading too early would finish before the
+     * track does and let the gain return to unity. Repeated calls are no-ops,
+     * so the ramp is not restarted and {@link #onQueueEndOfStream()} does not
+     * arm a second fade for the same track.
+     */
+    public void armFadeOutForRemaining(long remainingFramesInMediaFrames) {
+        if (fadeOutArmedForTrackEnd || fadeOutActive
+                || !crossfadeEnabled || remainingFramesInMediaFrames <= 0) {
+            return;
+        }
+
+        int fadeFrames = fadeFramesForDuration();
+        if (fadeFrames <= 0 || remainingFramesInMediaFrames > fadeFrames) {
+            return;
+        }
+        int totalFrames = (int) remainingFramesInMediaFrames;
+        if (totalFrames <= 0) return;
+
+        fadeInActive = false;
+        fadeInFramesDone = 0;
+        fadeInTotalFrames = 0;
+        fadeOutArmedForTrackEnd = true;
+        fadeOutHeldAtZero = false;
+        fadeOutActive = true;
+        fadeOutFramesDone = 0;
+        fadeOutTotalFrames = totalFrames;
+        Log.d(TAG, "armFadeOutForRemaining: remaining="
+                + remainingFramesInMediaFrames + " frames, fade="
+                + totalFrames + " frames");
+    }
+
+    /**
+     * Millisecond overload of {@link #armFadeOutForRemaining(long)}: the frames
+     * are derived from the configured sample rate.
+     */
+    public void armFadeOutForRemainingMs(long remainingMs) {
+        if (remainingMs <= 0 || sampleRateHz <= 0) {
+            return;
+        }
+        long remainingFrames = remainingMs * sampleRateHz / 1000L;
+        if (remainingFrames <= 0) {
+            return;
+        }
+        armFadeOutForRemaining(remainingFrames);
     }
 
     private float advanceCrossfadeEnvelope() {
         float envelope = 1.0f;
 
-        if (fadeOutActive) {
+        if (fadeOutHeldAtZero) {
+            envelope = 0.0f;
+        } else if (fadeOutActive) {
             envelope *= CrossfadeMath.fadeGain(fadeOutFramesDone, fadeOutTotalFrames, false);
             fadeOutFramesDone++;
             if (fadeOutFramesDone >= fadeOutTotalFrames) {
                 fadeOutActive = false;
+                fadeOutHeldAtZero = true;
             }
         }
 
@@ -402,9 +508,7 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
     }
 
     private void armFadeIn() {
-        fadeOutActive = false;
-        fadeOutFramesDone = 0;
-        fadeOutTotalFrames = 0;
+        resetFadeOut();
 
         int totalFrames = fadeFramesForDuration();
         if (totalFrames <= 0) {
@@ -427,6 +531,7 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
             resetFadeOut();
             return;
         }
+        fadeOutHeldAtZero = false;
         fadeOutActive = true;
         fadeOutFramesDone = 0;
         fadeOutTotalFrames = totalFrames;
@@ -448,6 +553,8 @@ public final class ReplayGainAudioProcessor extends BaseAudioProcessor {
         fadeOutActive = false;
         fadeOutFramesDone = 0;
         fadeOutTotalFrames = 0;
+        fadeOutHeldAtZero = false;
+        fadeOutArmedForTrackEnd = false;
     }
 
     private void resetFadeIn() {
