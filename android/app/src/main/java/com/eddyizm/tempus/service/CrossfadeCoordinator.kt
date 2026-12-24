@@ -132,6 +132,7 @@ class CrossfadeCoordinator(
     private val promotionFadeMs: Long = DEFAULT_PROMOTION_FADE_MS,
     private val nextItem: () -> MediaItem? = { null },
     private val nextItemDurationMs: () -> Long? = { null },
+    private val seekLeadMs: () -> Long = { 0L },
     private val driftToleranceMs: Long = DEFAULT_DRIFT_TOLERANCE_MS,
     private val maxResyncAttempts: Int = DEFAULT_MAX_RESYNC_ATTEMPTS,
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
@@ -491,10 +492,11 @@ class CrossfadeCoordinator(
 
     private fun tickTail(positionMs: Long, durationMs: Long) {
         val remainingMs = durationMs - positionMs
-        // The incoming item is already over (a short next track): hand over now
-        // instead of fading into silence until the boundary.
+        // The incoming item already played to its end before the boundary:
+        // never hand over a seek into the future. Cancel so the primary stays
+        // on the outgoing track and the next track starts normally.
         if (tail.hasEnded()) {
-            startPromotion()
+            cancel(CancelReason.REACHED_END)
             return
         }
         if (durationMs > 0 && remainingMs <= 0) {
@@ -525,7 +527,19 @@ class CrossfadeCoordinator(
         offsetAtRampEndMs = null
         setTailVolume(TAIL_FULL)
         setPrimaryVolume(PRIMARY_SILENT)
-        handoff.seekTo(tail.positionMs())
+        handoff.seekTo(handoffSeekPositionMs(tail.positionMs()))
+    }
+
+    /**
+     * Tail position to hand over at: the incoming item's duration minus the
+     * lead the handoff adds, so the seek never lands past the item's end.
+     * An unknown incoming duration leaves the tail position as is.
+     */
+    private fun handoffSeekPositionMs(tailPositionMs: Long): Long {
+        val incomingDurationMs = nextItemDurationMs() ?: return tailPositionMs
+        if (incomingDurationMs <= 0) return tailPositionMs
+        val latestPositionMs = incomingDurationMs - seekLeadMs().coerceAtLeast(0L)
+        return minOf(tailPositionMs, latestPositionMs).coerceAtLeast(0L)
     }
 
     private fun tickPromoting(positionMs: Long) {

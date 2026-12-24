@@ -75,6 +75,8 @@ class CrossfadeCoordinatorTest {
 
     private class TestFixture(
         maxResyncAttempts: Int = CrossfadeCoordinator.DEFAULT_MAX_RESYNC_ATTEMPTS,
+        nextItemDurationMs: () -> Long? = { null },
+        seekLeadMs: () -> Long = { 0L },
     ) {
         val tail = FakeTailPlayback()
         val primary = RecordingPrimaryVolume()
@@ -88,6 +90,8 @@ class CrossfadeCoordinatorTest {
             primaryVolume = primary,
             handoff = handoff,
             nextItem = { nextItem },
+            nextItemDurationMs = nextItemDurationMs,
+            seekLeadMs = seekLeadMs,
             maxResyncAttempts = maxResyncAttempts,
             nowMs = { nowMs },
         )
@@ -497,15 +501,61 @@ class CrossfadeCoordinatorTest {
     }
 
     @Test
-    fun tailEndingBeforeTheBoundaryStartsThePromotion() {
+    fun tailEndingBeforeTheBoundaryCancelsWithoutHandoff() {
         tailAt()
         tail.ended = true
         tail.reportedPositionMs = TAIL_POSITION_MS
         coordinator.tick(TRACK_MS - 1_000, TRACK_MS)
 
-        // The incoming item is over: hand over instead of fading into silence.
-        assertEquals(State.PROMOTING, coordinator.state)
-        assertEquals(listOf(TAIL_POSITION_MS), handoff.seeks)
+        // The incoming item is already over: never seek the primary past the
+        // end. Cancel so the primary stays on the outgoing track and the next
+        // track starts normally.
+        assertEquals(State.IDLE, coordinator.state)
+        assertEquals(CancelReason.REACHED_END, coordinator.lastCancelReason)
+        assertTrue(handoff.seeks.isEmpty())
+        assertEquals(1f, primary.volumes.last())
+        assertEquals(0f, tail.volumes.last())
+        assertEquals(1, tail.stopped)
+        assertEquals(1, tail.released)
+    }
+
+    @Test
+    fun promotionHandoffSeekIsClampedToIncomingDurationMinusLead() {
+        val fixture = TestFixture(
+            nextItemDurationMs = { 10_000L },
+            seekLeadMs = { 130L },
+        )
+        fixture.tailAt()
+        fixture.tail.reportedPositionMs = 10_200L
+        fixture.coordinator.tick(TRACK_MS, TRACK_MS)
+
+        assertEquals(State.PROMOTING, fixture.coordinator.state)
+        assertEquals(listOf(10_000L - 130L), fixture.handoff.seeks)
+    }
+
+    @Test
+    fun promotionHandoffSeekKeepsTailPositionBeforeTheClamp() {
+        val fixture = TestFixture(
+            nextItemDurationMs = { 10_000L },
+            seekLeadMs = { 130L },
+        )
+        fixture.tailAt()
+        fixture.tail.reportedPositionMs = 5_000L
+        fixture.coordinator.tick(TRACK_MS, TRACK_MS)
+
+        assertEquals(State.PROMOTING, fixture.coordinator.state)
+        assertEquals(listOf(5_000L), fixture.handoff.seeks)
+    }
+
+    @Test
+    fun promotionHandoffSeekUsesTailPositionWhenIncomingDurationIsUnknown() {
+        val fixture = TestFixture(seekLeadMs = { 130L })
+        fixture.tailAt()
+        fixture.tail.reportedPositionMs = 10_500L
+        fixture.coordinator.tick(TRACK_MS, TRACK_MS)
+
+        assertEquals(State.PROMOTING, fixture.coordinator.state)
+        assertEquals(listOf(10_500L), fixture.handoff.seeks)
     }
 
     @Test
