@@ -42,20 +42,27 @@ internal fun dislikedSongsOf(
             if (targets.isEmpty()) return@mapNotNull null
             val fromServer = targets.asSequence().mapNotNull { metadata[it] }.firstOrNull()
             val fromKnown = targets.asSequence().mapNotNull { known[it] }.firstOrNull()
+            val fromHub = targets.asSequence().mapNotNull { t ->
+                HubTracks.song(t).takeIf { !it.title.isNullOrBlank() || !it.artist.isNullOrBlank() }
+            }.firstOrNull()
             // Keep an id the mark actually names, so removing the row removes this very mark.
-            val id = listOfNotNull(fromServer?.id, fromKnown?.id).firstOrNull { it in targets } ?: targets.first()
-            val key = fromServer?.id ?: fromKnown?.id ?: id
+            val id = listOfNotNull(fromServer?.id, fromKnown?.id, fromHub?.id).firstOrNull { it in targets } ?: targets.first()
+            val key = fromServer?.id ?: fromKnown?.id ?: fromHub?.id ?: id
             key to Child(id).apply {
-                title = knownText(fromKnown?.title) ?: fromServer?.title
-                artist = knownText(fromKnown?.artist) ?: fromServer?.artist
-                album = knownText(fromKnown?.album) ?: fromServer?.album
-                albumId = fromKnown?.albumId ?: fromServer?.albumId
-                artistId = fromKnown?.artistId ?: fromServer?.artistId
-                coverArtId = knownText(fromKnown?.coverArtId) ?: fromServer?.coverArtId
-                duration = fromKnown?.duration ?: fromServer?.duration
-                track = fromKnown?.track ?: fromServer?.track
-                discNumber = fromKnown?.discNumber ?: fromServer?.discNumber
-                starred = fromKnown?.starred ?: fromServer?.starred
+                title = knownText(fromKnown?.title) ?: fromServer?.title?.takeIf { it.isNotBlank() }
+                    ?: knownText(fromHub?.title)
+                artist = knownText(fromKnown?.artist) ?: fromServer?.artist?.takeIf { it.isNotBlank() }
+                    ?: knownText(fromHub?.artist)
+                album = knownText(fromKnown?.album) ?: fromServer?.album?.takeIf { it.isNotBlank() }
+                    ?: knownText(fromHub?.album)
+                albumId = fromKnown?.albumId ?: fromServer?.albumId ?: fromHub?.albumId
+                artistId = fromKnown?.artistId ?: fromServer?.artistId ?: fromHub?.artistId
+                coverArtId = knownText(fromKnown?.coverArtId) ?: fromServer?.coverArtId?.takeIf { it.isNotBlank() }
+                    ?: knownText(fromHub?.coverArtId)
+                duration = fromKnown?.duration ?: fromServer?.duration ?: fromHub?.duration
+                track = fromKnown?.track ?: fromServer?.track ?: fromHub?.track
+                discNumber = fromKnown?.discNumber ?: fromServer?.discNumber ?: fromHub?.discNumber
+                starred = fromKnown?.starred ?: fromServer?.starred ?: fromHub?.starred
             }
         }
         // Distinct by the resolved metadata id (the row's stable identity), so marks that name different
@@ -78,6 +85,19 @@ internal fun dislikedSongsOf(
             if (targets.any { it in blocked }) return@mapNotNull null
             if (targets.any { it in markTargetSet }) return@mapNotNull null
             if (song.id in markResolvedIds) return@mapNotNull null
+            // Fill title/artist from the Hub catalog or known songs when the server row lacks them.
+            if (song.title.isNullOrBlank() || song.artist.isNullOrBlank()) {
+                val fallback = targets.asSequence().mapNotNull { t ->
+                    known[t] ?: HubTracks.song(t).takeIf { !it.title.isNullOrBlank() || !it.artist.isNullOrBlank() }
+                }.firstOrNull()
+                if (fallback != null) {
+                    if (song.title.isNullOrBlank()) song.title = fallback.title
+                    if (song.artist.isNullOrBlank()) song.artist = fallback.artist
+                    if (song.album.isNullOrBlank()) song.album = fallback.album
+                    if (song.coverArtId.isNullOrBlank()) song.coverArtId = fallback.coverArtId
+                    if (song.duration == null) song.duration = fallback.duration
+                }
+            }
             song
         }
         .distinctBy { it.id }

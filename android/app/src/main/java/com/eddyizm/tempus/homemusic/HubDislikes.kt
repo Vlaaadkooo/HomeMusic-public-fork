@@ -289,9 +289,15 @@ object HubDislikes {
         known.putAll(knownSongs)
         for (mark in entries) {
             for (target in mark.targets) {
-                if (!HubTracks.isHub(target) || known.containsKey(target)) continue
-                val song = HubTracks.song(target)
-                if (!song.title.isNullOrBlank() || !song.artist.isNullOrBlank()) known[target] = song
+                if (known.containsKey(target)) continue
+                if (HubTracks.isHub(target)) {
+                    val song = HubTracks.song(target)
+                    if (!song.title.isNullOrBlank() || !song.artist.isNullOrBlank()) known[target] = song
+                }
+                if (!known.containsKey(target)) {
+                    val cached = localTrackMetadata(target)
+                    if (cached != null) known[target] = cached
+                }
             }
         }
         val rows = serverRows
@@ -300,10 +306,43 @@ object HubDislikes {
         }
         val resolvedRows = if (serverRows.isNotEmpty()) serverRows else persistedRows(boundAccount())
         if (serverRows.isEmpty() && resolvedRows.isNotEmpty()) serverRows = resolvedRows
+        // Enrich server rows without title/artist from the Hub catalog or the local cache.
+        val missingMetadata = resolvedRows.filter { it.title.isNullOrBlank() && it.artist.isNullOrBlank() }
+        if (missingMetadata.isNotEmpty()) {
+            Log.d(TAG, "dislikedTracks: rows without metadata=${missingMetadata.size} ids=${missingMetadata.map { it.ndSongId ?: it.ref }}")
+        }
+        for (row in resolvedRows) {
+            val targets = listOfNotNull(
+                row.ref?.trim()?.takeIf { it.isNotEmpty() }?.let { HubTracks.ID_PREFIX + it },
+                row.ndSongId?.trim()?.takeIf { it.isNotEmpty() },
+            )
+            for (target in targets) {
+                if (known.containsKey(target)) continue
+                if (HubTracks.isHub(target)) {
+                    val song = HubTracks.song(target)
+                    if (!song.title.isNullOrBlank() || !song.artist.isNullOrBlank()) known[target] = song
+                }
+                if (!known.containsKey(target)) {
+                    val cached = localTrackMetadata(target)
+                    if (cached != null) known[target] = cached
+                }
+            }
+        }
         val blocked = activeRemovals() + pendingUndislikes()
         val result = dislikedSongsOf(entries, resolvedRows, known, blocked)
         Log.d(TAG, "dislikedTracks: account=${boundAccount()} marks=${entries.size} rows=${resolvedRows.size} blocked=${blocked.size} result=${result.size}")
         return result
+    }
+
+    /** Fallback metadata for a track from the local download cache (Room). */
+    internal fun localTrackMetadata(id: String): Child? {
+        return try {
+            val download = com.eddyizm.tempus.database.AppDatabase.getInstance().downloadDao().getOne(id)
+            if (download != null && (!download.title.isNullOrBlank() || !download.artist.isNullOrBlank())) download else null
+        } catch (e: Exception) {
+            Log.w(TAG, "local track metadata: ${e.message}")
+            null
+        }
     }
 
     /** Fetches the account's marks from the Hub now (the list screen is opened); errors are ignored. */
