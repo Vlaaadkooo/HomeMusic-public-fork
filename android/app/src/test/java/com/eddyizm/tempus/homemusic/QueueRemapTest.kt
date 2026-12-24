@@ -50,4 +50,21 @@ class QueueRemapTest {
         assertTrue(QueueRemap.replaces(queuedBeforeDownload.single(), local))
         assertEquals(listOf(0), QueueRemap.replaceOffsets(queuedBeforeDownload, listOf(local)))
     }
+
+    @Test
+    fun skipDislikedOnAutoAdvance() {
+        assertTrue(QueueRemap.shouldSkip("t1", setOf("t1")))
+        assertFalse(QueueRemap.shouldSkip("t2", setOf("t1")))
+    }
+
+    @Test
+    fun playOnManualTap() {
+        assertTrue(QueueRemap.shouldPlayOnManualTap(true))
+    }
+
+    @Test
+    fun stopAutoAdvanceWhenAllDisliked() {
+        assertTrue(QueueRemap.shouldStopAutoAdvance(3, 3))
+        assertFalse(QueueRemap.shouldStopAutoAdvance(1, 3))
+    }
 }

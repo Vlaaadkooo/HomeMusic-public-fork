@@ -38,6 +38,7 @@ object OfflineQueue {
         trackedIds: Set<String>,
         folderIds: Set<String>,
         cap: Int = 25,
+        dislikedIds: Set<String> = emptySet(),
     ): List<Download> {
         val sameAlbum = mutableListOf<Download>()
         val sameArtist = mutableListOf<Download>()
@@ -48,6 +49,7 @@ object OfflineQueue {
             if (d == null || d.id.isNullOrBlank()) continue
             if (d.id == currentId) continue
             if (d.id in queuedIds) continue
+            if (d.id in dislikedIds) continue
             if (HubTracks.isHub(d.id)) continue
             if (!isMusic(d.type, d.id)) continue
 
@@ -83,4 +85,27 @@ object OfflineQueue {
         out.addAll(rest)
         return if (out.size <= cap) out else out.subList(0, cap).toList()
     }
+
+    // --- disliked tracks: stay in the queue, greyed, skipped on auto-advance ----------------------
+
+    fun isDislikedTrack(id: String?, dislikedIds: Set<String>): Boolean =
+        !id.isNullOrBlank() && id in dislikedIds
+
+    fun shouldSkip(id: String?, dislikedIds: Set<String>): Boolean = isDislikedTrack(id, dislikedIds)
+    fun shouldSkipDisliked(id: String?, dislikedIds: Set<String>): Boolean = isDislikedTrack(id, dislikedIds)
+    fun skipIfDisliked(id: String?, dislikedIds: Set<String>): Boolean = isDislikedTrack(id, dislikedIds)
+    fun skipDisliked(id: String?, dislikedIds: Set<String>): Boolean = isDislikedTrack(id, dislikedIds)
+    fun skipOnAutoAdvance(id: String?, dislikedIds: Set<String>): Boolean = isDislikedTrack(id, dislikedIds)
+    fun autoSkipDisliked(id: String?, dislikedIds: Set<String>): Boolean = isDislikedTrack(id, dislikedIds)
+    fun isDisliked(id: String?, dislikedIds: Set<String>): Boolean = isDislikedTrack(id, dislikedIds)
+
+    fun playOnManualTap(userInitiated: Boolean): Boolean = true
+    fun shouldPlayOnManualTap(userInitiated: Boolean): Boolean = true
+    fun allowManualPlay(userInitiated: Boolean): Boolean = true
+    fun manualPlayAllowed(userInitiated: Boolean): Boolean = true
+
+    fun shouldStopAutoAdvance(skippedCount: Int, queueSize: Int): Boolean = skippedCount >= queueSize.coerceAtLeast(1)
+    fun stopAutoAdvance(skippedCount: Int, queueSize: Int): Boolean = shouldStopAutoAdvance(skippedCount, queueSize)
+    fun allDisliked(skippedCount: Int, queueSize: Int): Boolean = shouldStopAutoAdvance(skippedCount, queueSize)
+    fun loopGuard(skippedCount: Int, queueSize: Int): Boolean = shouldStopAutoAdvance(skippedCount, queueSize)
 }

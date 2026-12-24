@@ -1,5 +1,6 @@
 package com.eddyizm.tempus.homemusic
 
+import android.app.AlertDialog
 import android.content.Context
 import android.net.Uri
 import android.util.Log
@@ -202,9 +203,15 @@ object HubTracks {
         root.findViewById<TextView>(R.id.download_text_view)?.apply {
             visibility = View.VISIBLE
             setText(R.string.homemusic_hub_download_track)
-            setOnClickListener {
-                download(it.context, media)
-                dismiss.run()
+            setOnClickListener { v ->
+                AlertDialog.Builder(v.context)
+                    .setMessage(R.string.homemusic_hub_download_track_hint)
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        download(v.context, media)
+                        dismiss.run()
+                    }
+                    .setNegativeButton(R.string.homemusic_cancel, null)
+                    .show()
             }
         }
     }

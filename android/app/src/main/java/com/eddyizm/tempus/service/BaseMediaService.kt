@@ -30,6 +30,7 @@ import androidx.media3.session.MediaSession.ControllerInfo
 import androidx.media3.extractor.metadata.icy.IcyInfo
 import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import androidx.media3.extractor.metadata.vorbis.VorbisComment
+import com.eddyizm.tempus.homemusic.HubDislikes
 import com.eddyizm.tempus.homemusic.HubPlays
 import com.eddyizm.tempus.homemusic.QueueAhead
 import com.eddyizm.tempus.homemusic.HomeServerStatus
@@ -350,6 +351,10 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
     private var lastRadioArtist: String? = null
     private var lastRadioTitle: String? = null
 
+    // Tracks consecutive auto-skips of disliked tracks, to avoid an infinite
+    // loop when every item of the queue is disliked (then playback stops).
+    private var consecutiveDislikedSkips = 0
+
     // Throttle for onPlayerError re-prepare recovery (see #682).
     private var lastPlayerErrorRecoveryMs = 0L
     private val playerErrorRecoveryThrottleMs = 5_000L
@@ -410,6 +415,30 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
                 }
                 Log.d(TAG, "onMediaItemTransition" + player.currentMediaItemIndex)
                 if (mediaItem == null) return
+
+                // HomeMusic: disliked tracks stay in the queue but are never played on
+                // auto-advance — skip to the next item (or stop if all are disliked).
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    consecutiveDislikedSkips = 0
+                }
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                    HubDislikes.isDisliked(mediaItem.mediaId)) {
+                    consecutiveDislikedSkips++
+                    if (consecutiveDislikedSkips >= player.mediaItemCount.coerceAtLeast(1)) {
+                        consecutiveDislikedSkips = 0
+                        player.pause()
+                        return
+                    }
+                    if (player.hasNextMediaItem()) {
+                        player.seekToNextMediaItem()
+                    } else {
+                        player.pause()
+                    }
+                    return
+                }
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    consecutiveDislikedSkips = 0
+                }
                 NotificationTiming.transition(mediaItem.mediaId, reason)
                 ReplayGainUtil.applyGain(player, mediaItem)
 

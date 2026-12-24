@@ -160,6 +160,7 @@
     <string name="homemusic_cancel">Отмена</string>
     <string name="homemusic_play_failed">Не удалось включить: Navidrome не нашёл трек</string>
     <string name="homemusic_hub_download_track">Скачать в библиотеку</string>
+    <string name="homemusic_hub_download_track_hint">Трек сохранится в библиотеку Hub, а не в память телефона</string>
     <string name="homemusic_hub_download_queued">Скачивается в библиотеку</string>
     <string name="homemusic_hub_like_pending">Уже в «Понравившихся»</string>
     <string name="homemusic_hub_already_owned">Уже есть в библиотеке</string>

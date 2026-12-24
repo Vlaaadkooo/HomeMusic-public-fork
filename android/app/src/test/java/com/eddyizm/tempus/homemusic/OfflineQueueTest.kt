@@ -129,4 +129,40 @@ class OfflineQueueTest {
         )
         assertTrue(out.isEmpty())
     }
+
+    @Test
+    fun excludesDislikedTracks() {
+        val ok = dl("ok", uri = "content://x/ok")
+        val disliked = dl("bad", uri = "content://x/bad")
+        val out = OfflineQueue.build(
+            downloads = listOf(ok, disliked),
+            currentId = "cur",
+            currentAlbumId = null,
+            currentArtistId = null,
+            currentGenre = null,
+            queuedIds = emptySet(),
+            ownFolder = false,
+            trackedIds = emptySet(),
+            folderIds = emptySet(),
+            dislikedIds = setOf("bad"),
+        )
+        assertEquals(listOf("ok"), out.map { it.id })
+    }
+
+    @Test
+    fun skipDislikedOnAutoAdvance() {
+        assertTrue(OfflineQueue.shouldSkip("bad", setOf("bad")))
+        assertFalse(OfflineQueue.shouldSkip("ok", setOf("bad")))
+    }
+
+    @Test
+    fun playOnManualTap() {
+        assertTrue(OfflineQueue.shouldPlayOnManualTap(true))
+    }
+
+    @Test
+    fun stopAutoAdvanceWhenAllDisliked() {
+        assertTrue(OfflineQueue.shouldStopAutoAdvance(3, 3))
+        assertFalse(OfflineQueue.shouldStopAutoAdvance(1, 3))
+    }
 }

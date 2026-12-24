@@ -133,13 +133,19 @@ public class PlayerQueueFragment extends Fragment implements ClickCallback {
                 bind.playerQueueRecyclerView.getPaddingBottom());
 
         bind.yandexQueueBackButton.setOnClickListener(v -> {
+            if (bind == null || !isAdded()) return;
             PlayerBottomSheetFragment fragment = (PlayerBottomSheetFragment) requireActivity()
                     .getSupportFragmentManager().findFragmentByTag("PlayerBottomSheet");
-            if (fragment != null) fragment.goBackToFirstPage();
+            if (fragment != null && fragment.isAdded()) fragment.goBackToFirstPage();
         });
         bind.yandexQueueRemoteButton.setOnClickListener(v ->
                 com.eddyizm.tempus.lan.LanDevicePicker.toggle(requireActivity()));
-        bind.yandexQueueQueueButton.setOnClickListener(v -> scrollToCurrentQueueItem());
+        bind.yandexQueueQueueButton.setOnClickListener(v -> {
+            if (bind == null || !isAdded()) return;
+            PlayerBottomSheetFragment fragment = (PlayerBottomSheetFragment) requireActivity()
+                    .getSupportFragmentManager().findFragmentByTag("PlayerBottomSheet");
+            if (fragment != null && fragment.isAdded()) fragment.goToControllerPage();
+        });
 
         com.eddyizm.tempus.lan.LanRemoteSession.state().observe(getViewLifecycleOwner(), state -> {
             if (bind == null) return;
@@ -276,6 +282,9 @@ public class PlayerQueueFragment extends Fragment implements ClickCallback {
 
         playerSongQueueAdapter = new PlayerSongQueueAdapter(this);
         bind.playerQueueRecyclerView.setAdapter(playerSongQueueAdapter);
+        com.eddyizm.tempus.homemusic.HubDislikes.addChangeListener(() -> {
+            if (playerSongQueueAdapter != null) playerSongQueueAdapter.notifyDataSetChanged();
+        });
         // HomeMusic: ✨ marks the smart shuffle's recommendations; «+» makes one an own song
         com.eddyizm.tempus.homemusic.HubSmart.INSTANCE.getVersion().observe(getViewLifecycleOwner(), v -> {
             playerSongQueueAdapter.notifyDataSetChanged();

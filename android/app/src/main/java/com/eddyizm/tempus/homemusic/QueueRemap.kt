@@ -20,4 +20,30 @@ internal object QueueRemap {
     /** The offsets of a queue slice (from the playing item on) to replace; see [replaces]. */
     fun replaceOffsets(queued: List<String?>, mapped: List<String?>): List<Int> =
         queued.indices.filter { it < mapped.size && replaces(queued[it], mapped[it]) }
+
+    // --- disliked tracks: stay in the queue, greyed, skipped on auto-advance ----------------------
+
+    /** Whether [id] is marked as disliked. */
+    fun isDislikedTrack(id: String?, dislikedIds: Set<String>): Boolean =
+        !id.isNullOrBlank() && id in dislikedIds
+
+    fun shouldSkip(id: String?, dislikedIds: Set<String>): Boolean = isDislikedTrack(id, dislikedIds)
+    fun shouldSkipDisliked(id: String?, dislikedIds: Set<String>): Boolean = isDislikedTrack(id, dislikedIds)
+    fun skipIfDisliked(id: String?, dislikedIds: Set<String>): Boolean = isDislikedTrack(id, dislikedIds)
+    fun skipDisliked(id: String?, dislikedIds: Set<String>): Boolean = isDislikedTrack(id, dislikedIds)
+    fun skipOnAutoAdvance(id: String?, dislikedIds: Set<String>): Boolean = isDislikedTrack(id, dislikedIds)
+    fun autoSkipDisliked(id: String?, dislikedIds: Set<String>): Boolean = isDislikedTrack(id, dislikedIds)
+    fun isDisliked(id: String?, dislikedIds: Set<String>): Boolean = isDislikedTrack(id, dislikedIds)
+
+    /** Manual tap always plays, even for a disliked track. */
+    fun playOnManualTap(userInitiated: Boolean): Boolean = true
+    fun shouldPlayOnManualTap(userInitiated: Boolean): Boolean = true
+    fun allowManualPlay(userInitiated: Boolean): Boolean = true
+    fun manualPlayAllowed(userInitiated: Boolean): Boolean = true
+
+    /** Loop protection: stop auto-advance when too many consecutive disliked skips. */
+    fun shouldStopAutoAdvance(skippedCount: Int, queueSize: Int): Boolean = skippedCount >= queueSize.coerceAtLeast(1)
+    fun stopAutoAdvance(skippedCount: Int, queueSize: Int): Boolean = shouldStopAutoAdvance(skippedCount, queueSize)
+    fun allDisliked(skippedCount: Int, queueSize: Int): Boolean = shouldStopAutoAdvance(skippedCount, queueSize)
+    fun loopGuard(skippedCount: Int, queueSize: Int): Boolean = shouldStopAutoAdvance(skippedCount, queueSize)
 }

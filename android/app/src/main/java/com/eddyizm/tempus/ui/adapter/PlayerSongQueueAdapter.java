@@ -205,20 +205,28 @@ public class PlayerSongQueueAdapter extends RecyclerView.Adapter<PlayerSongQueue
                 .build()
                 .thumbnail(thumbnail)
                 .into(holder.item.queueSongCoverImageView);
+        boolean disliked = false;
+        try {
+            disliked = com.eddyizm.tempus.homemusic.HubDislikes.isDisliked(song.getId());
+        } catch (Exception ignored) {
+        }
+        final boolean isDisliked = disliked;
         MediaManager.getCurrentIndex(mediaBrowserListenableFuture, new MediaIndexCallback() {
             @Override
             public void onRecovery(int index) {
-                if (holder.getLayoutPosition() < index) {
-                    holder.item.queueSongTitleTextView.setAlpha(0.2f);
-                    holder.item.queueSongSubtitleTextView.setAlpha(0.2f);
-                    holder.item.ratingIndicatorImageView.setAlpha(0.2f);
-                } else {
-                    holder.item.queueSongTitleTextView.setAlpha(1.0f);
-                    holder.item.queueSongSubtitleTextView.setAlpha(1.0f);
-                    holder.item.ratingIndicatorImageView.setAlpha(1.0f);
-                }
+                boolean played = holder.getLayoutPosition() < index;
+                float alpha = (played || isDisliked) ? 0.2f : 1.0f;
+                holder.item.queueSongTitleTextView.setAlpha(alpha);
+                holder.item.queueSongSubtitleTextView.setAlpha(alpha);
+                holder.item.ratingIndicatorImageView.setAlpha(alpha);
             }
         });
+        // Apply the disliked style immediately, so it does not wait for the index callback.
+        if (isDisliked) {
+            holder.item.queueSongTitleTextView.setAlpha(0.2f);
+            holder.item.queueSongSubtitleTextView.setAlpha(0.2f);
+            holder.item.ratingIndicatorImageView.setAlpha(0.2f);
+        }
 
         boolean isDownloaded = false;
 

@@ -899,7 +899,8 @@ public class MediaManager {
 
             List<Download> selected = com.eddyizm.tempus.homemusic.OfflineQueue.build(
                     downloads, currentId, currentAlbumId, currentArtistId, currentGenre,
-                    queuedIds, ownFolder, trackedIds, folderIds, 25);
+                    queuedIds, ownFolder, trackedIds, folderIds, 25,
+                    com.eddyizm.tempus.homemusic.HubDislikes.dislikedIds());
             final List<Child> candidates = new ArrayList<>(selected);
 
             HomeMusic.main.post(() -> {

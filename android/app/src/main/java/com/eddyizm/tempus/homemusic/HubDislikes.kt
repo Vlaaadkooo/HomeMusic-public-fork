@@ -371,7 +371,12 @@ object HubDislikes {
     @Volatile
     private var marksLoaded = false
 
-    internal fun isDisliked(id: String): Boolean = marks().any { id in it.targets }
+    @JvmStatic
+    fun isDisliked(id: String): Boolean = marks().any { id in it.targets }
+
+    /** All media ids currently marked as disliked (flattened mark targets). */
+    @JvmStatic
+    fun dislikedIds(): Set<String> = marks().flatMap { it.targets }.toSet()
 
     @Synchronized
     private fun ensureMarks() {
