@@ -9,6 +9,8 @@ import androidx.media3.common.Player;
 
 import com.eddyizm.tempus.App;
 
+import java.util.function.BooleanSupplier;
+
 /**
  * Singleton that manages a sleep timer countdown.
  *
@@ -80,6 +82,9 @@ public class SleepTimerManager {
     /** Set to true to abort an in-progress fade (e.g. track transition fired early). */
     private volatile boolean abortCurrentFade = false;
 
+    /** True while the sleep-timer fade-out owns the player volume. */
+    private volatile boolean fadingOut = false;
+
     private Runnable endOfTrackPoller;
 
     private long endTimeMs = 0;
@@ -147,6 +152,11 @@ public class SleepTimerManager {
         return endOfTrack;
     }
 
+    /** Whether the sleep-timer fade-out currently controls the player volume. */
+    public boolean isFadingOut() {
+        return fadingOut;
+    }
+
     /**
      * Remaining countdown time formatted as "MM:SS".
      * Returns an empty string when inactive or in end-of-track mode.
@@ -192,12 +202,14 @@ public class SleepTimerManager {
         float[] volume = {1f};
 
         abortCurrentFade = false;
+        fadingOut = true;
 
         Runnable fadeStep = new Runnable() {
             @Override
             public void run() {
                 if (abortCurrentFade) {
                     player.setVolume(1f);
+                    fadingOut = false;
                     return;
                 }
                 volume[0] = Math.max(0f, volume[0] - decrement);
@@ -208,7 +220,10 @@ public class SleepTimerManager {
                     // Fade complete — cancel the timer and pause.
                     cancelTimer();
                     player.pause();
-                    handler.postDelayed(() -> player.setVolume(1f), 300);
+                    handler.postDelayed(() -> {
+                        player.setVolume(1f);
+                        fadingOut = false;
+                    }, 300);
                 }
             }
         };
@@ -221,6 +236,17 @@ public class SleepTimerManager {
      * or fewer milliseconds remain on the current track.
      */
     public void armEndOfTrackFadePoller(Player player) {
+        armEndOfTrackFadePoller(player, () -> false);
+    }
+
+    /**
+     * Same as {@link #armEndOfTrackFadePoller(Player)}, but asks
+     * {@code crossfadeActive} whether the overlapping crossfade currently
+     * owns the player volume. The timer waits while it does and takes over as
+     * soon as the crossfade is gone; the crossfade preference alone no longer
+     * disables the timer's own fade.
+     */
+    public void armEndOfTrackFadePoller(Player player, BooleanSupplier crossfadeActive) {
         stopEndOfTrackPoller();
         abortCurrentFade = false;
 
@@ -231,6 +257,11 @@ public class SleepTimerManager {
             public void run() {
                 if (!isEndOfTrack()) return;
                 if (fadeStarted) return;
+
+                if (crossfadeActive.getAsBoolean()) {
+                    handler.postDelayed(this, 500);
+                    return;
+                }
 
                 long duration = player.getDuration();
                 long position = player.getCurrentPosition();

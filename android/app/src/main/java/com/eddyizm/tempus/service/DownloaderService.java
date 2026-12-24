@@ -240,6 +240,7 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
         // Counters reset at start of each "batch" (when queue goes from empty → non-empty)
         private final AtomicInteger completedCount = new AtomicInteger(0);
         private final AtomicInteger failedCount = new AtomicInteger(0);
+        private volatile String lastFailedTitle = null;
 
         TerminalStateNotificationHelper(Context context) {
             this.context = context.getApplicationContext();
@@ -283,12 +284,27 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
                     completedCount.incrementAndGet();
                     DownloaderService.batchCompletedCount = completedCount.get();
                     DownloaderManager.updateRequestDownload(download);
+                    new DownloadErrorStore(context.getFilesDir() != null
+                            ? new java.io.File(context.getFilesDir(), "download_errors.json")
+                            : new java.io.File("download_errors.json"))
+                            .remove(download.request.id);
                     break;
 
                 case Download.STATE_FAILED:
                     DownloaderManager.forgetRequest(download);
                     failedCount.incrementAndGet();
                     DownloaderService.batchCompletedCount = completedCount.get() + failedCount.get();
+                    String failedTitle = DownloaderService.trackTitlesCache.get(download.request.id);
+                    if (failedTitle == null) {
+                        failedTitle = DownloaderManager.getDownloadNotificationMessage(download.request.id);
+                    }
+                    lastFailedTitle = failedTitle;
+                    String failedMessage = finalException != null ? finalException.getMessage() : null;
+                    new DownloadErrorStore(context.getFilesDir() != null
+                            ? new java.io.File(context.getFilesDir(), "download_errors.json")
+                            : new java.io.File("download_errors.json"))
+                            .record(download.request.id, failedTitle, null, failedMessage, "Media3");
+                    android.util.Log.w("DownloaderService", "download failed id=" + download.request.id + " reason=" + failedMessage);
                     break;
 
                 case Download.STATE_REMOVING:
@@ -312,6 +328,7 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
                 postFinalNotification();
                 completedCount.set(0);
                 failedCount.set(0);
+                lastFailedTitle = null;
                 DownloaderService.batchMaxTotal = 0;
                 DownloaderService.batchCompletedCount = 0;
                 DownloaderService.trackTitlesCache.clear();
@@ -378,6 +395,7 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
 
             Notification notification;
 
+            String failedName = lastFailedTitle;
             if (done > 0 && failed == 0) {
                 String msg = context.getResources().getQuantityString(
                         R.plurals.notification_tracks_downloaded, done, done);
@@ -385,11 +403,13 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
                         context.getString(R.string.notification_downloads_complete), msg, R.drawable.ic_check_circle);
             } else if (done > 0) {
                 String msg = context.getString(R.string.notification_download_mixed_result, done, failed);
+                if (failedName != null) msg = msg + " (" + failedName + ")";
                 notification = buildSummaryNotification(
                         context.getString(R.string.notification_downloads_complete), msg, R.drawable.ic_check_circle);
             } else {
                 String msg = context.getResources().getQuantityString(
                         R.plurals.notification_tracks_failed, failed, failed);
+                if (failedName != null) msg = msg + " (" + failedName + ")";
                 notification = buildSummaryNotification(
                         context.getString(R.string.notification_download_failed), msg, R.drawable.ic_error);
             }
@@ -400,10 +420,16 @@ public class DownloaderService extends androidx.media3.exoplayer.offline.Downloa
         }
 
         private Notification buildSummaryNotification(String title, String text, int iconRes) {
+            android.content.Intent intent = new android.content.Intent(context, com.eddyizm.tempus.ui.activity.MainActivity.class);
+            intent.putExtra("open_download_errors", true);
+            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(
+                    context, TERMINAL_NOTIFICATION_ID, intent,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
             return new NotificationCompat.Builder(context, DownloadUtil.DOWNLOAD_NOTIFICATION_CHANNEL_ID)
                     .setContentTitle(title)
                     .setContentText(text)
                     .setSmallIcon(iconRes)
+                    .setContentIntent(pi)
                     .setOngoing(false)
                     .setAutoCancel(false)   // stays until user swipes it
                     .setSilent(true)

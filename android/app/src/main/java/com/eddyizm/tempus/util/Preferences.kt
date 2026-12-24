@@ -914,13 +914,25 @@ object Preferences {
     }
 
     /**
-     * True overlap crossfade switch (the second, audio-only tail player).
-     * Off by default and only takes effect while [getCrossfadeEnabled] is on
-     * and [getCrossfadeDurationSeconds] is above zero.
+     * True overlap crossfade switch. Off by default and only takes effect
+     * while [getCrossfadeEnabled] is on and [getCrossfadeDurationSeconds] is
+     * above zero.
      */
     @JvmStatic
     fun isCrossfadeOverlapEnabled(): Boolean {
         return App.getInstance().preferences.getBoolean(CROSSFADE_OVERLAP_ENABLED, false)
+    }
+
+    /**
+     * True when the true overlapping crossfade will actually run: base
+     * crossfade on, the overlap switch on and a positive duration. Kept in
+     * one place so the audio pipeline, the sleep timer and the settings UI
+     * all agree on when the overlap is active.
+     */
+    @JvmStatic
+    fun isTrueCrossfadeEnabled(): Boolean {
+        return getCrossfadeEnabled() && isCrossfadeOverlapEnabled() &&
+            getCrossfadeDurationSeconds() > 0
     }
 
     @JvmStatic

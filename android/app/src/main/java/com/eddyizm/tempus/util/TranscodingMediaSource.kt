@@ -265,7 +265,8 @@ class TranscodingMediaSource(
             seekChildId?.let { releaseChildSource(it) }
 
             val seconds = Util.usToMs(positionUs) / 1000
-            val newUri = MusicUtil.getStreamUri(mediaItem.mediaId, seconds.toInt())
+            val version = TrackVersion.fromBundle(mediaItem.mediaMetadata.extras)
+            val newUri = MusicUtil.getStreamUri(mediaItem.mediaId, seconds.toInt(), version)
             val newMediaItem = mediaItem.buildUpon().setUri(newUri).build()
 
             val newSource = progressiveMediaSourceFactory.createMediaSource(newMediaItem)

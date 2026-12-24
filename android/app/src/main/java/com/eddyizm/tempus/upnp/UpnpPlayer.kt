@@ -21,6 +21,7 @@ import androidx.media3.common.util.UnstableApi
 import com.eddyizm.tempus.service.MediaManager
 import com.eddyizm.tempus.util.Constants
 import com.eddyizm.tempus.util.MusicUtil
+import com.eddyizm.tempus.util.TrackVersion
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.ListeningExecutorService
@@ -876,7 +877,7 @@ class UpnpPlayer(
         @JvmStatic
         fun streamUrlFor(item: MediaItem): String? =
             if (item.mediaMetadata.extras?.getString("type") == Constants.MEDIA_TYPE_MUSIC) {
-                MusicUtil.getStreamUri(item.mediaId).toString()
+                MusicUtil.getStreamUri(item.mediaId, 0, TrackVersion.fromBundle(item.mediaMetadata.extras)).toString()
             } else {
                 item.localConfiguration?.uri?.toString()
             }

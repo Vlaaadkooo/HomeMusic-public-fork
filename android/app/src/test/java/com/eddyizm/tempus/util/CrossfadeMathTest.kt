@@ -56,4 +56,15 @@ class CrossfadeMathTest {
         assertEquals(-40f, CrossfadeMath.rmsToDbfs(CrossfadeMath.dbfsToRms(-40f)), 0.01f)
         assertEquals(-120f, CrossfadeMath.rmsToDbfs(0f), 0.0001f)
     }
+
+    @Test
+    fun theOverlapOwnsTheFadeWhileItIsEnabled() {
+        // Overlap on: neither smart fade nor the legacy processor may run.
+        assertFalse(CrossfadeMath.primarySmartFadeEnabled(true, true))
+        assertFalse(CrossfadeMath.primarySmartFadeEnabled(false, true))
+
+        // Overlap off: the smart fade comes back with the base crossfade switch.
+        assertTrue(CrossfadeMath.primarySmartFadeEnabled(true, false))
+        assertFalse(CrossfadeMath.primarySmartFadeEnabled(false, false))
+    }
 }

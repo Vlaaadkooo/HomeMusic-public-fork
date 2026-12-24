@@ -852,6 +852,17 @@ public class MediaManager {
                 ? mediaItem.mediaMetadata.extras.getString("genre")
                 : (mediaItem.mediaMetadata.genre != null ? mediaItem.mediaMetadata.genre.toString() : null);
 
+        // Snapshot the queue on the main thread: Player getters throw when they
+        // are called from the IO executor below.
+        final Set<String> queuedIds = new HashSet<>();
+        Player p0 = queueTarget.livePlayer();
+        if (p0 != null) {
+            for (int i = 0; i < p0.getMediaItemCount(); i++) {
+                queuedIds.add(p0.getMediaItemAt(i).mediaId);
+            }
+        }
+        queuedIds.add(currentId);
+
         HomeMusic.io.execute(() -> {
             List<Download> downloads;
             try {
@@ -867,15 +878,6 @@ public class MediaManager {
                 tracker = com.eddyizm.tempus.util.DownloadUtil.getDownloadTracker(App.getContext());
             } catch (Exception ignored) {
             }
-
-            final Set<String> queuedIds = new HashSet<>();
-            Player p0 = queueTarget.livePlayer();
-            if (p0 != null) {
-                for (int i = 0; i < p0.getMediaItemCount(); i++) {
-                    queuedIds.add(p0.getMediaItemAt(i).mediaId);
-                }
-            }
-            queuedIds.add(currentId);
 
             // which downloads the tracker / the user's folder actually hold
             final Set<String> trackedIds = new HashSet<>();

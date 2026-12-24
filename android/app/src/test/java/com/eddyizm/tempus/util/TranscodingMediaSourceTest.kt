@@ -16,6 +16,7 @@ import org.junit.Test
 import org.mockito.Mockito.mockConstruction
 import org.mockito.Mockito.mockStatic
 import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
@@ -69,7 +70,7 @@ class TranscodingMediaSourceTest {
         whenever(factory.base.period.getAdjustedSeekPositionUs(any(), any<SeekParameters>()))
                 .thenReturn(0L)
         mockStatic(MusicUtil::class.java).use { music ->
-            music.`when`<Uri> { MusicUtil.getStreamUri(any(), any()) }.thenReturn(mock<Uri>())
+            music.`when`<Uri> { MusicUtil.getStreamUri(any(), any(), anyOrNull()) }.thenReturn(mock<Uri>())
             period.seekToUs(6_000_000L)
         }
     }

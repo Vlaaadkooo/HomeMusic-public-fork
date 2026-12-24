@@ -112,6 +112,16 @@ public final class DownloadProgressState {
      * Called when a track finishes downloading successfully.
      */
     public void onSuccess(Context context) {
+        onSuccess(context, null);
+    }
+
+    public void onSuccess(Context context, String id) {
+        if (id != null) {
+            new DownloadErrorStore(context.getApplicationContext().getFilesDir() != null
+                    ? new java.io.File(context.getApplicationContext().getFilesDir(), "download_errors.json")
+                    : new java.io.File("download_errors.json"))
+                    .remove(id);
+        }
         synchronized (lock) {
             completedCount++;
             checkBatchDone(context.getApplicationContext());
@@ -132,6 +142,17 @@ public final class DownloadProgressState {
      * Called when a track fails to download.
      */
     public void onFailed(Context context) {
+        onFailed(context, null, null, null, null);
+    }
+
+    public void onFailed(Context context, String id, String title, String artist, String message) {
+        if (id != null) {
+            new DownloadErrorStore(context.getApplicationContext().getFilesDir() != null
+                    ? new java.io.File(context.getApplicationContext().getFilesDir(), "download_errors.json")
+                    : new java.io.File("download_errors.json"))
+                    .record(id, title, artist, message, "external");
+            android.util.Log.w("DownloadProgressState", "download failed id=" + id + " reason=" + message);
+        }
         synchronized (lock) {
             failedCount++;
             checkBatchDone(context.getApplicationContext());

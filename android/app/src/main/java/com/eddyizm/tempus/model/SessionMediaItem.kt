@@ -22,6 +22,7 @@ import com.eddyizm.tempus.subsonic.models.PodcastEpisode
 import com.eddyizm.tempus.subsonic.models.ReplayGainInfo
 import com.eddyizm.tempus.util.Constants
 import com.eddyizm.tempus.util.MusicUtil
+import com.eddyizm.tempus.util.TrackVersion
 import com.eddyizm.tempus.util.Preferences.getImageSize
 import com.eddyizm.tempus.util.ReplayGainBundleUtil
 import com.eddyizm.tempus.util.FavoriteRegistry
@@ -289,13 +290,14 @@ class SessionMediaItem() {
     }
 
     private fun getStreamUri(): Uri {
+        val version = TrackVersion.of(size, duration, bitrate, suffix, contentType, path)
         return when (type) {
             Constants.MEDIA_TYPE_MUSIC -> {
-                MusicUtil.getStreamUri(id)
+                MusicUtil.getStreamUri(id, 0, version)
             }
 
             Constants.MEDIA_TYPE_PODCAST -> {
-                MusicUtil.getStreamUri(streamId)
+                MusicUtil.getStreamUri(streamId, 0, version)
             }
 
             Constants.MEDIA_TYPE_RADIO -> {

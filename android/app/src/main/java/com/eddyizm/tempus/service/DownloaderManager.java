@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.offline.DownloadService;
 import com.eddyizm.tempus.App;
 import com.eddyizm.tempus.repository.DownloadRepository;
 import com.eddyizm.tempus.util.DownloadUtil;
+import com.eddyizm.tempus.util.MappingUtil;
 import com.eddyizm.tempus.util.MusicUtil;
 import com.eddyizm.tempus.util.OfflineCoverArt;
 import com.eddyizm.tempus.util.OfflineLyricsFetcher;
@@ -183,6 +184,8 @@ public class DownloaderManager {
         updateDatabase(download.request.id);
         downloads.put(download.request.id, download);
         requested.remove(download.request.id);
+        // A download just finished: drop the TTL memo so the new file is visible to queue re-maps.
+        MappingUtil.invalidateCachedDownloads();
         // A finished manual album or automatic MixOffline track: write the offline package and
         // warm its cover offline. The prefetch re-writes the package once the cover is stored.
         OfflineCoverArt.prefetchForDownload(App.getContext(), download.request.id);

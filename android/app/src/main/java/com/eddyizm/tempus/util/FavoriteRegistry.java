@@ -1,10 +1,18 @@
 package com.eddyizm.tempus.util;
 
+import kotlin.jvm.JvmStatic;
+
+import java.io.File;
+import java.io.FileReader;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
+import com.eddyizm.tempus.homemusic.PlayEventsKt;
 
 public final class FavoriteRegistry {
     public enum Kind {SONG, ALBUM, ARTIST}
@@ -59,6 +67,9 @@ public final class FavoriteRegistry {
     private static final Map<String, Boolean> snapshot = new HashMap<>();
     private static final Map<String, String> aliases = new HashMap<>();
     private static long generation;
+    private static File snapshotFile;
+    private static boolean snapshotLoaded;
+    private static final Gson GSON = new Gson();
 
     public static final class State {
         public final Kind kind;
@@ -73,11 +84,17 @@ public final class FavoriteRegistry {
 
     public static synchronized long generation() { return generation; }
 
+    /** Whether a snapshot has been loaded from disk or from the server for the current account. */
+    @JvmStatic
+    public static synchronized boolean isSnapshotLoaded() { return snapshotLoaded; }
+
     public static synchronized void snapshot(Iterable<State> states, long session) {
         if (session != generation) return;
         snapshot.clear();
         for (State state : states) snapshot.putIfAbsent(key(state.kind, state.id), state.starred);
+        snapshotLoaded = true;
         changed();
+        persist();
     }
 
     // Set by the session callback so the notification heart follows a song star made anywhere in
@@ -131,7 +148,14 @@ public final class FavoriteRegistry {
 
     public static synchronized boolean resolve(Kind kind, String id, boolean serverSaysStarred) {
         Record live = id != null ? surviving(records.get(key(kind, id))) : null;
-        return live != null ? live.starred : snapshot.getOrDefault(key(kind, id), serverSaysStarred);
+        if (live != null) return live.starred;
+        // The authoritative snapshot wins once it has been loaded. A missing entry means "not
+        // liked", so a stale starred flag on an old Download/Child cannot light the heart.
+        // Before the first successful /api/starred (or a restored disk snapshot) is known, there
+        // is no authoritative liked set yet, so fall back to what the server/cache (Child/Download
+        // starred flag) says. Until that first sync, hearts may therefore light from stale data.
+        if (!snapshotLoaded) return serverSaysStarred;
+        return snapshot.getOrDefault(key(kind, id), false);
     }
 
     public static synchronized void rememberBaseline(Kind kind, String id, boolean starred) {
@@ -144,6 +168,7 @@ public final class FavoriteRegistry {
         String source = key(kind, from);
         String destination = kind.name() + ":" + to;
         if (!key(kind, to).equals(source)) aliases.put(destination, source);
+        persist();
     }
 
     /** Restore a queued HTTP attempt after process death without inventing another user decision. */
@@ -221,7 +246,9 @@ public final class FavoriteRegistry {
         snapshot.clear();
         aliases.clear();
         generation++;
+        snapshotLoaded = false;
         changed();
+        persist();
     }
 
     private static void changed() {
@@ -239,5 +266,95 @@ public final class FavoriteRegistry {
         String key = kind.name() + ":" + id;
         while (aliases.containsKey(key)) key = aliases.get(key);
         return key;
+    }
+
+    /** Binds the registry to a per-account file and loads whatever was saved before (cold start / account switch). */
+    public static synchronized void setSnapshotFile(File file) {
+        if (file == snapshotFile) return;
+        // drop the previous account's in-memory state so nothing leaks across accounts
+        records.clear();
+        snapshot.clear();
+        aliases.clear();
+        generation++;
+        snapshotLoaded = false;
+        snapshotFile = file;
+        if (file != null && file.exists()) {
+            // Parse into locals first: a read or parse error leaves the registry without a loaded
+            // snapshot and never marks partial data as authoritative.
+            Map<String, Boolean> loadedSnapshot = new HashMap<>();
+            Map<String, String> loadedAliases = new HashMap<>();
+            try (FileReader reader = new FileReader(file, StandardCharsets.UTF_8)) {
+                java.lang.reflect.Type type = new TypeToken<Map<String, Object>>(){}.getType();
+                Map<String, Object> root = GSON.fromJson(reader, type);
+                if (root != null) {
+                    Object s = root.get("snapshot");
+                    if (s instanceof Map) {
+                        for (Map.Entry<?, ?> e : ((Map<?, ?>) s).entrySet()) {
+                            if (e.getKey() != null && e.getValue() instanceof Boolean) {
+                                loadedSnapshot.put(String.valueOf(e.getKey()), (Boolean) e.getValue());
+                            }
+                        }
+                    }
+                    Object a = root.get("aliases");
+                    if (a instanceof Map) {
+                        for (Map.Entry<?, ?> e : ((Map<?, ?>) a).entrySet()) {
+                            if (e.getKey() != null && e.getValue() != null) {
+                                loadedAliases.put(String.valueOf(e.getKey()), String.valueOf(e.getValue()));
+                            }
+                        }
+                    }
+                    snapshot.putAll(loadedSnapshot);
+                    aliases.putAll(loadedAliases);
+                    snapshotLoaded = true;
+                }
+            } catch (Exception ignored) { }
+        }
+        changed();
+    }
+
+    /** Applies a loaded snapshot without a session check (used after reading it from disk). */
+    public static synchronized void loadSnapshot(Iterable<State> states) {
+        snapshot.clear();
+        for (State state : states) snapshot.put(key(state.kind, state.id), state.starred);
+        snapshotLoaded = true;
+        changed();
+        persist();
+    }
+
+    /** Writes the current snapshot to [file] (and binds future saves to it). */
+    public static synchronized void save(File file) {
+        snapshotFile = file;
+        persist();
+    }
+
+    /** Reads a snapshot from [file] into memory (replacing the current one). */
+    public static synchronized void load(File file) {
+        setSnapshotFile(file);
+    }
+
+    private static final Object PERSIST_LOCK = new Object();
+    private static final java.util.concurrent.atomic.AtomicInteger persistSeq = new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicInteger writtenSeq = new java.util.concurrent.atomic.AtomicInteger();
+
+    private static void persist() {
+        // Never write before a snapshot was loaded: alias() and other mutations can run first and
+        // would otherwise save a partial snapshot as the authoritative one.
+        if (snapshotFile == null || !snapshotLoaded) return;
+        final File file = snapshotFile;
+        final String json;
+        final int seq = persistSeq.incrementAndGet();
+        try {
+            Map<String, Object> root = new HashMap<>();
+            root.put("snapshot", new HashMap<>(snapshot));
+            root.put("aliases", new HashMap<>(aliases));
+            json = GSON.toJson(root);
+        } catch (Exception ignored) { return; }
+        synchronized (PERSIST_LOCK) {
+            if (seq <= writtenSeq.get()) return;
+            try {
+                PlayEventsKt.writeAtomically(file, json, "Could not save favorite snapshot");
+                writtenSeq.set(seq);
+            } catch (Exception ignored) { }
+        }
     }
 }

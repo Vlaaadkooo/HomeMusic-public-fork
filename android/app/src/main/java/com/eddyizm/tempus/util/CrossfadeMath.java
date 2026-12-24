@@ -55,4 +55,17 @@ public final class CrossfadeMath {
         if (t > 1f) t = 1f;
         return fadeIn ? t : 1f - t;
     }
+
+    /**
+     * True when the primary player's ReplayGain smart fade owns the boundary.
+     *
+     * <p>While the overlapping crossfade is enabled the coordinator owns both
+     * sides of the fade (outgoing tail and incoming track), so the primary must
+     * not fade as well. When the overlap is switched off the smart fade comes
+     * back exactly as before.
+     */
+    public static boolean primarySmartFadeEnabled(
+            boolean crossfadeEnabled, boolean trueCrossfadeEnabled) {
+        return crossfadeEnabled && !trueCrossfadeEnabled;
+    }
 }

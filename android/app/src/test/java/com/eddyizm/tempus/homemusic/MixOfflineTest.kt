@@ -300,6 +300,18 @@ class MixOfflineTest {
     }
 
     @Test
+    fun aLocalMixDropsStaleDownloadsOfTheSamePlaylist() {
+        val ids = (1..50).map { "m$it" }
+        val state = State(7, playlistId = "pl", songIds = ids)
+        val cached = ids
+        val byHand = (1..369).map { Child("x$it") }
+        val onPhone: (String) -> Child? = { id -> if (id != "m50") Child(id) else null }
+        val mix = MixOffline.localMix(state, cached, byHand, onPhone)!!
+        assertEquals(49, mix.songs.size)
+        assertEquals(50, mix.total)
+    }
+
+    @Test
     fun aMixKnownOnlyFromTheCacheOrByHandIsStillShown() {
         val state = State(6, playlistId = "pl", title = "Микс")
         val fromCache = MixOffline.assembleMix(state, listOf("c", "a"), emptyList()) { Child(it) }!!

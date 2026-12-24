@@ -21,6 +21,7 @@ import com.eddyizm.tempus.R;
 import com.eddyizm.tempus.model.Download;
 import com.eddyizm.tempus.repository.DownloadRepository;
 import com.eddyizm.tempus.subsonic.models.Child;
+import com.eddyizm.tempus.util.TrackVersion;
 
 import java.text.CharacterIterator;
 import java.text.DecimalFormat;
@@ -41,6 +42,10 @@ public class MusicUtil {
     private static final Pattern FORMAT_PATTERN = Pattern.compile("&format=\\w+");
 
     public static Uri getStreamUri(String id, int timeOffset) {
+        return getStreamUri(id, timeOffset, null);
+    }
+
+    public static Uri getStreamUri(String id, int timeOffset, String fileVersion) {
         Map<String, String> params = App.getSubsonicClientInstance(false).getParams();
 
         StringBuilder uri = new StringBuilder();
@@ -74,6 +79,13 @@ public class MusicUtil {
             uri.append("&timeOffset=").append(timeOffset);
 
         uri.append("&id=").append(id);
+
+        if (fileVersion != null) {
+            try {
+                uri.append("&hmver=").append(java.net.URLEncoder.encode(fileVersion, java.nio.charset.StandardCharsets.UTF_8));
+            } catch (Exception ignored) {
+            }
+        }
 
         Log.d(TAG, "getStreamUri: " + uri);
 
@@ -113,6 +125,10 @@ public class MusicUtil {
     }
 
     public static Uri getDownloadUri(String id) {
+        return getDownloadUri(id, null);
+    }
+
+    public static Uri getDownloadUri(String id, String fileVersion) {
         StringBuilder uri = new StringBuilder();
 
         Download download = new DownloadRepository().getDownload(id);
@@ -137,6 +153,12 @@ public class MusicUtil {
                 uri.append("&c=").append(params.get("c"));
 
             uri.append("&id=").append(id);
+            if (fileVersion != null) {
+                try {
+                    uri.append("&hmver=").append(java.net.URLEncoder.encode(fileVersion, java.nio.charset.StandardCharsets.UTF_8));
+                } catch (Exception ignored) {
+                }
+            }
         } else {
             uri.append(download.getDownloadUri());
         }
@@ -147,6 +169,10 @@ public class MusicUtil {
     }
 
     public static Uri getTranscodedDownloadUri(String id) {
+        return getTranscodedDownloadUri(id, null);
+    }
+
+    public static Uri getTranscodedDownloadUri(String id, String fileVersion) {
         Map<String, String> params = App.getSubsonicClientInstance(false).getParams();
 
         StringBuilder uri = new StringBuilder();
@@ -173,6 +199,12 @@ public class MusicUtil {
             uri.append("&format=").append(getTranscodingFormatPreferenceForDownload());
 
         uri.append("&id=").append(id);
+        if (fileVersion != null) {
+            try {
+                uri.append("&hmver=").append(java.net.URLEncoder.encode(fileVersion, java.nio.charset.StandardCharsets.UTF_8));
+            } catch (Exception ignored) {
+            }
+        }
 
         Log.d(TAG, "getTranscodedDownloadUri: " + uri);
 

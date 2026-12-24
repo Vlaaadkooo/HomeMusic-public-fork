@@ -4,6 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.media.audiofx.AudioEffect
 
+/**
+ * Delegates equalization to an external, system-wide audio effect app.
+ * The effect is global and not guaranteed to process a second (crossfade tail)
+ * session, so the service keeps only the primary session bound for this
+ * backend instead of risking the main playback effect.
+ */
 class ExternalBackend: EqualizerBackend {
 
     override fun attach(audioSessionId: Int, context: Context): Boolean {

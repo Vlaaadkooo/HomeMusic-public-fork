@@ -20,6 +20,7 @@ import com.eddyizm.tempus.App
 import com.eddyizm.tempus.R
 import com.eddyizm.tempus.subsonic.models.Child
 import com.eddyizm.tempus.util.DownloadUtil
+import com.eddyizm.tempus.util.TrackVersion
 import com.eddyizm.tempus.util.FavoriteRegistry
 import com.google.gson.annotations.SerializedName
 import java.io.IOException
@@ -92,7 +93,10 @@ object HubTracks {
     @JvmStatic
     fun streamUri(media: Child): Uri? {
         if (!isHub(media.id)) return null
-        return Uri.Builder().scheme(SCHEME).authority("listen").appendQueryParameter("ref", refOf(media.id)).build()
+        val builder = Uri.Builder().scheme(SCHEME).authority("listen").appendQueryParameter("ref", refOf(media.id))
+        val version = TrackVersion.of(media)
+        if (version != null) builder.appendQueryParameter("hmver", version)
+        return builder.build()
     }
 
     /** A [streamUri] address (the precache loads these too). */

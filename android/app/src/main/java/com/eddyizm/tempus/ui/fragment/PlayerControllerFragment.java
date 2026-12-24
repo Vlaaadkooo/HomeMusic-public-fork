@@ -165,7 +165,8 @@ public class PlayerControllerFragment extends Fragment {
     private ListenableFuture<MediaBrowser> mediaBrowserListenableFuture;
     private final Runnable dislikeUpdate = () -> {
         if (bind != null && playerBottomSheetViewModel != null) {
-            HubDislikes.bindPlayer(bind.getRoot(), playerBottomSheetViewModel.getLiveMedia().getValue());
+            HubDislikes.bindPlayer(bind.getRoot(), playerBottomSheetViewModel.getLiveMedia().getValue(),
+                    () -> bind.nowPlayingMediaControllerView.getPlayer());
         }
     };
 
@@ -1251,10 +1252,17 @@ public class PlayerControllerFragment extends Fragment {
                 buttonFavorite.setEnabled(true);
                 ratingViewModel.setSong(media);
                 buttonFavorite.setChecked(FavoriteRegistry.resolve(FavoriteRegistry.Kind.SONG, media.getId(), media.getStarred() != null));
-                buttonFavorite.setOnClickListener(v -> playerBottomSheetViewModel.setFavorite(requireContext(), media));
+                Log.d("PlayerControllerFragment", "heart rebind mediaId=" + media.getId()
+                        + " liked=" + buttonFavorite.isChecked());
+                buttonFavorite.setOnClickListener(v -> {
+                    Child current = playerBottomSheetViewModel.getLiveMedia().getValue();
+                    if (current != null) playerBottomSheetViewModel.setFavorite(requireContext(), current);
+                });
                 buttonFavorite.setOnLongClickListener(v -> {
+                    Child current = playerBottomSheetViewModel.getLiveMedia().getValue();
+                    if (current == null) return true;
                     Bundle bundle = new Bundle();
-                    bundle.putParcelable(Constants.TRACK_OBJECT, media);
+                    bundle.putParcelable(Constants.TRACK_OBJECT, current);
 
                     RatingDialog dialog = new RatingDialog();
                     dialog.setArguments(bundle);
@@ -1286,7 +1294,7 @@ public class PlayerControllerFragment extends Fragment {
                 }
             }
             // the static 👎 is bound even to null, so it hides instead of keeping the last song's state
-            HubDislikes.bindPlayer(bind.getRoot(), media);
+            HubDislikes.bindPlayer(bind.getRoot(), media, () -> bind.nowPlayingMediaControllerView.getPlayer());
             updateYandexCover(media != null ? media.getCoverArtId() : null);
             updateYandexMediaState(media);
         });

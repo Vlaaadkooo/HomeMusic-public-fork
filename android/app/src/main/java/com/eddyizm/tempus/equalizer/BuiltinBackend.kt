@@ -2,6 +2,7 @@ package com.eddyizm.tempus.equalizer
 
 import android.content.Context
 import android.media.audiofx.Equalizer
+import android.util.Log
 import com.eddyizm.tempus.util.Preferences
 
 class BuiltinBackend: EqualizerBackend {
@@ -32,6 +33,7 @@ class BuiltinBackend: EqualizerBackend {
                 return true
             } catch (e: Exception) {
                 // Some devices may not support Equalizer or audio session may be invalid
+                Log.w("BuiltinBackend", "Equalizer attach failed for session=$audioSessionId", e)
                 equalizer = null
             }
         }

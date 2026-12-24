@@ -30,6 +30,7 @@ import com.eddyizm.tempus.util.DownloadUtil
 import com.eddyizm.tempus.util.ExternalAudioFiles
 import com.eddyizm.tempus.util.ExternalAudioReader
 import com.eddyizm.tempus.util.MappingUtil
+import com.eddyizm.tempus.util.FavoriteRegistry
 import com.eddyizm.tempus.util.Preferences
 import java.util.concurrent.TimeUnit
 
@@ -185,8 +186,27 @@ object MixOffline {
     fun clearOnPhone(context: Context, rememberRemoved: Boolean) {
         synchronized(MixOfflineWorker.LOCK) {
             val state = load()
-            val repository = DownloadRepository()
-            val liked = state.owned.filter { repository.getDownload(it)?.starred != null }.toSet()
+            FavoriteRegistry.setSnapshotFile(HubPlays.favoritesSnapshotFile())
+            // The starred list is only a local fallback: it lacks catalog favorites and must not
+            // replace the shared snapshot on disk as the authoritative one.
+            val starred = if (!FavoriteRegistry.isSnapshotLoaded()) {
+                runCatching {
+                    val response = App.getSubsonicClientInstance(false).getAlbumSongListClient().getStarred2().execute()
+                    if (response.isSuccessful) {
+                        response.body()?.subsonicResponse?.starred2?.songs.orEmpty().map { it.id }.toSet()
+                    } else {
+                        emptySet()
+                    }
+                }.getOrDefault(emptySet())
+            } else {
+                emptySet()
+            }
+            val downloads = MappingUtil.getCachedDownloads()
+            val liked = state.owned.filter { id ->
+                // Without a snapshot file (offline) the download's own starred flag keeps a liked
+                // song from being removed from the mix.
+                FavoriteRegistry.resolve(FavoriteRegistry.Kind.SONG, id, id in starred || downloads[id]?.starred != null)
+            }.toSet()
             val release = release(state, liked, rememberRemoved)
             removeSongs(DownloadUtil.getDownloadTracker(context), release.remove)
             save(release.next)
@@ -260,7 +280,9 @@ object MixOffline {
         fun heldSong(id: String): Child? = if (held(id)) rows[id] ?: cachedById[id] ?: Child(id) else null
 
         val byHand = downloads.filter { it.playlistId == state.playlistId && held(it.id) }
-        val result = assembleMix(state, cached, byHand) { id -> heldSong(id) }
+        // Only songs that belong to today's mix count: stale downloads of the same playlist from previous days
+        // (accumulated in the download table) must not inflate the mix the card and the player use.
+        val result = localMix(state, cached, byHand) { id -> heldSong(id) }
 
         val trackerDownloaded = cached.count { tracker.isDownloaded(it) }
         val roomDownloads = cached.count { tracker.isDownloaded(it) && rows[it] != null }
@@ -325,6 +347,23 @@ object MixOffline {
         playlist.songCount = songs.size
         return LocalMix(state.mixId, playlist, songs, maxOf(order.size, songs.size))
     }
+
+    /**
+     * The mix the phone keeps, restricted to the songs of the current mix: [byHand] downloads that are not part of
+     * [state.songIds] or [cachedIds] (stale downloads of the same playlist from previous days) are dropped, so they
+     * neither join the songs nor inflate the total. Pure: no database or network access.
+     */
+    @JvmStatic
+    fun localMix(state: State, cachedIds: List<String>, byHand: List<Child>, onPhone: (String) -> Child?): LocalMix? {
+        val known = (state.songIds + cachedIds).distinct().toSet()
+        val filteredByHand = byHand.filter { it.id in known }
+        return assembleMix(state, cachedIds, filteredByHand, onPhone)
+    }
+
+    /** Alias kept for callers/tests that name the filtered assembly differently. */
+    @JvmStatic
+    fun assembleLocalMix(state: State, cachedIds: List<String>, byHand: List<Child>, onPhone: (String) -> Child?): LocalMix? =
+        localMix(state, cachedIds, byHand, onPhone)
 
     /** Songs of the mix on the phone and the space they take (for the settings screen). Blocking: the database. */
     fun held(): Pair<Int, Long> {

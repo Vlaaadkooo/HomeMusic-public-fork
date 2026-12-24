@@ -53,6 +53,12 @@ public class ReplayGainUtil {
     private static final ReplayGainAudioProcessor audioProcessor =
             new ReplayGainAudioProcessor();
 
+    // Optional true overlapping crossfade: buffers the outgoing tail in the
+    // audio pipeline and mixes it over the incoming track at the boundary.
+    // It sits after the ReplayGain processor in the audio-sink chain.
+    private static final CrossfadeAudioProcessor crossfadeProcessor =
+            new CrossfadeAudioProcessor();
+
     private static volatile WeakReference<Player> playerRef = new WeakReference<>(null);
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -60,44 +66,32 @@ public class ReplayGainUtil {
         return audioProcessor;
     }
 
-    /**
-     * Pushes the current crossfade preferences into the shared processor.
-     *
-     * <p>Called on service startup and whenever the Sound settings change.
-     * With crossfade disabled the processor keeps its original ReplayGain-only
-     * behaviour and ignores the configured duration.
-     */
-    public static void configureCrossfadeFromPreferences() {
-        audioProcessor.configureCrossfade(
-                Preferences.getCrossfadeEnabled(),
-                Preferences.getCrossfadeDurationSeconds(),
-                CrossfadeMath.QUIET_TAIL_THRESHOLD_RMS);
+    public static CrossfadeAudioProcessor getCrossfadeAudioProcessor() {
+        return crossfadeProcessor;
     }
 
     /**
-     * Best-effort peek at the linear gain the primary audio pipeline applies
-     * to the given media id (ReplayGain + loudness preamp, with clipping
-     * prevention). Used by the crossfade overlap controller to scale the tail
-     * player, which has no ReplayGain processor of its own, so the replayed
-     * outro matches the primary's loudness.
+     * Pushes the current crossfade preferences into the shared processors.
      *
-     * <p>This is a peek, not a guarantee: it reads the in-memory gain cache
-     * (populated while the track played) and returns unity when nothing is
-     * known. In "auto" mode the track gain is used, since there is no player
-     * to check album adjacency against.
+     * <p>Called on service startup and whenever the Sound settings change.
+     * The ReplayGain processor keeps its smart fade for every boundary; the
+     * true-crossfade processor is enabled only while the overlap switch is
+     * on (and, per boundary, suppresses the smart fade it replaces).
      */
-    public static float peekEffectiveGainLinear(String mediaId) {
-        float gain = 0f;
-        float peak = 0f;
-        if (mediaId != null && !Objects.equals(Preferences.getReplayGainMode(), "disabled")) {
-            List<ReplayGain> gains = gainDataMap.get(mediaId);
-            if (gains != null && !gains.isEmpty()) {
-                boolean useAlbum = Objects.equals(Preferences.getReplayGainMode(), "album");
-                gain = useAlbum ? resolveAlbumGain(gains) : resolveTrackGain(gains);
-                peak = resolveTrackOrAlbumPeak(gains, useAlbum);
-            }
-        }
-        return dbToLinear(computeTotalGain(gain, peak));
+    public static void configureCrossfadeFromPreferences() {
+        int seconds = Preferences.getCrossfadeDurationSeconds();
+        // While the coordinator owns the overlap, the primary must neither run
+        // its smart fade nor the in-pipeline crossfade processor.
+        boolean primarySmartFade = CrossfadeMath.primarySmartFadeEnabled(
+                Preferences.getCrossfadeEnabled(), Preferences.isTrueCrossfadeEnabled());
+        audioProcessor.configureCrossfade(
+                primarySmartFade,
+                seconds,
+                CrossfadeMath.QUIET_TAIL_THRESHOLD_RMS);
+        crossfadeProcessor.configureCrossfade(
+                false,
+                seconds,
+                CrossfadeMath.QUIET_TAIL_THRESHOLD_RMS);
     }
 
     public static void release() {
@@ -657,7 +651,28 @@ public class ReplayGainUtil {
         return Math.max(-60f, Math.min(15f, totalGain));
     }
 
-    /** Same clamp-and-convert the audio processor applies to its dB gains. */
+    /**
+     * Effective linear gain for the next queue item: its ReplayGain data when
+     * available, the preamp otherwise. The crossfade tail player uses it so the
+     * incoming track plays at the level the primary would use.
+     */
+    public static float getNextTrackLinearGain(Player player) {
+        int nextIndex = player.getNextMediaItemIndex();
+        List<ReplayGain> gains = null;
+        if (nextIndex != C.INDEX_UNSET) {
+            MediaItem nextItem = player.getMediaItemAt(nextIndex);
+            if (nextItem != null && nextItem.mediaId != null) {
+                ReplayGainInfo serverInfo = extractServerInfo(nextItem);
+                gains = serverInfo != null
+                        ? serverInfoToGains(serverInfo)
+                        : gainDataMap.get(nextItem.mediaId);
+            }
+        }
+        float gain = gains != null ? resolveGainForNextTrack(player, gains) : 0f;
+        float peak = gains != null ? resolvePeakForNextTrack(player, gains) : 0f;
+        return dbToLinear(computeTotalGain(gain, peak));
+    }
+
     private static float dbToLinear(float db) {
         db = Math.max(-60f, Math.min(15f, db));
         return (float) Math.pow(10.0, db / 20.0);

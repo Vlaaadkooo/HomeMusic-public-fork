@@ -13,6 +13,7 @@ import com.eddyizm.tempus.App
 import com.eddyizm.tempus.BuildConfig
 import com.eddyizm.tempus.subsonic.models.Child
 import com.eddyizm.tempus.util.Constants
+import com.eddyizm.tempus.util.Preferences
 import com.eddyizm.tempus.util.FavoriteRegistry
 import java.io.File
 import java.io.IOException
@@ -79,9 +80,15 @@ object HubPlays {
     @JvmStatic
     fun refreshFavorites() {
         if (!HubConfig.isEnabled()) return
-        val session = FavoriteRegistry.generation()
         worker.execute {
             val now = SystemClock.elapsedRealtime()
+            // Bind persistence first: setSnapshotFile() may bump the generation on an account/file
+            // change, so the session must be read after binding, not before. The file name includes the
+            // stable server identity (selected music server + Hub URL), not just the user name, so the
+            // same login on two servers cannot share one snapshot.
+            val file = favoritesSnapshotFile()
+            FavoriteRegistry.setSnapshotFile(file)
+            val session = FavoriteRegistry.generation()
             if (lastFavoritesSession == session && lastFavoritesAt != Long.MIN_VALUE && now - lastFavoritesAt < 30_000L) return@execute
             runCatching {
                 val snapshot = HubClient.favorites()
@@ -90,6 +97,19 @@ object HubPlays {
                 lastFavoritesSession = session
             }.onFailure { Log.d(TAG, "favorite snapshot unavailable: ${it.javaClass.simpleName}") }
         }
+    }
+
+    /** Stable per-account file for the favorite snapshot: user + selected music server + Hub URL. */
+    @JvmStatic
+    fun favoritesSnapshotFile(): File {
+        val server = HubConfig.selectedMusicServer() ?: Preferences.getServer()
+        val user = Preferences.getUser().orEmpty().ifBlank { "default" }
+        val hub = HubConfig.remoteUrl()
+        val identity = "${server.orEmpty().trim()}\n${user.trim()}\n${hub.trim()}"
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(identity.toByteArray(java.nio.charset.StandardCharsets.UTF_8))
+        val hash = digest.joinToString("") { "%02x".format(it) }.take(16)
+        return File(App.getContext().filesDir, "homemusic_favorites_${hash}.json")
     }
 
     @JvmStatic

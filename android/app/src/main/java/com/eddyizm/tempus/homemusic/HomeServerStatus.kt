@@ -81,14 +81,16 @@ internal class ServerCheckState {
 
 /** Fires once each time the app turns offline; the first look only records the state. */
 internal class OfflineTransition {
-    private var last: Boolean? = null
+    @Volatile private var last: Boolean? = null
 
     /** Records the state of the first look only: a later seed must not swallow a pending change. */
+    @Synchronized
     fun seed(offline: Boolean) {
         if (last == null) last = offline
     }
 
     /** True when this update is the moment the app turned offline, not a repeat of an offline look. */
+    @Synchronized
     fun update(offline: Boolean): Boolean {
         val was = last
         last = offline
@@ -139,6 +141,7 @@ object HomeServerStatus {
     private val stable = Runnable { kickOutboxes() }
     private val offline = OfflineTransition()
     private val offlineListeners = CopyOnWriteArrayList<() -> Unit>()
+    @Volatile private var lastOfflineState: Boolean? = null
 
     /** Told on the main thread when the app turns offline, so a queue built online can be re-mapped from the downloads. */
     @JvmStatic
@@ -155,7 +158,12 @@ object HomeServerStatus {
     /** Called wherever the state or the network can change: here from [syncBanner], and from the player's network callback. */
     @JvmStatic
     fun syncOffline() {
-        if (offline.update(HomeOffline.offlineNow())) offlineListeners.forEach { it() }
+        val now = HomeOffline.offlineNow()
+        if (lastOfflineState == null) lastOfflineState = now
+        val turnedOnline = lastOfflineState == true && !now
+        lastOfflineState = now
+        if (turnedOnline) HubDislikes.refresh()
+        if (offline.update(now)) offlineListeners.forEach { it() }
     }
 
     /** Forced offline: no pings and no background Hub work until the chosen time. */
@@ -330,6 +338,7 @@ object HomeServerStatus {
         endForcedOffline()
         val activity = activityRef?.get() ?: return
         restartHubEvents(activity)
+        HubDislikes.refresh()
         activity.retryServerCheck()
     }
 

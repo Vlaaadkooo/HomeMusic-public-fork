@@ -9,15 +9,19 @@ import android.util.Log
 import android.view.View
 import android.widget.ImageButton
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.PlayerControlView
 import com.eddyizm.tempus.App
 import com.eddyizm.tempus.R
 import com.eddyizm.tempus.subsonic.models.Child
 import com.eddyizm.tempus.subsonic.utils.CacheUtil
 import com.eddyizm.tempus.ui.activity.MainActivity
 import com.eddyizm.tempus.util.Constants
+import com.eddyizm.tempus.util.FavoriteRegistry
 import com.eddyizm.tempus.util.Preferences
 import com.google.android.material.color.MaterialColors
+import com.google.gson.Gson
 import com.google.android.material.snackbar.Snackbar
 import com.google.common.util.concurrent.MoreExecutors
 import java.io.File
@@ -25,6 +29,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.function.Supplier
 
 /** The marks an outbox carries: the newest event of a track wins. */
 internal fun dislikedMarksOf(events: List<PlayEvent>): Map<String, Long> {
@@ -77,6 +82,31 @@ object HubDislikes {
     // the last rows of GET /api/dislikes, for the titles/artists they carry
     @Volatile
     private var serverRows: List<DislikeOut> = emptyList()
+    @Volatile
+    private var serverRowsLoadRequestedAccount: String? = null
+
+    private val rowsStore by lazy { DislikeRowsStore(File(App.getContext().filesDir, "homemusic_dislike_rows.json")) }
+
+    private fun persistedRows(account: String?): List<DislikeOut> {
+        if (account == null) return emptyList()
+        return try { rowsStore.load(account) } catch (e: Exception) { emptyList() }
+    }
+
+    private fun ensureRowsLoadedAsync(account: String?) {
+        if (account == null) return
+        if (serverRows.isNotEmpty() || serverRowsLoadRequestedAccount == account) return
+        serverRowsLoadRequestedAccount = account
+        HomeMusic.io.execute {
+            val rows = persistedRows(account)
+            if (rows.isEmpty()) return@execute
+            HomeMusic.main.post {
+                if (boundAccount() == account && serverRows.isEmpty()) {
+                    serverRows = rows
+                    notifyChanged()
+                }
+            }
+        }
+    }
 
     // a mark taken back locally; a sync that started before its DELETE must not bring it back
     private val removedAt = ConcurrentHashMap<String, Long>()
@@ -139,10 +169,11 @@ object HubDislikes {
      * without a live media item cannot lose it; here it is only bound to the song shown.
      */
     @JvmStatic
-    fun bindPlayer(root: View, song: Child?) {
+    @JvmOverloads
+    fun bindPlayer(root: View, song: Child?, player: Supplier<Player?>? = null) {
         val enabled = HubConfig.isEnabled()
         Log.d(
-            "HubDislikes",
+            TAG,
             "bindPlayer enabled=$enabled, root=${root.javaClass.simpleName}, song=${song?.id}, type=${song?.type}",
         )
         if (!enabled) return
@@ -151,24 +182,50 @@ object HubDislikes {
             // the static button is missing from this player layout: report where the old fallback would have failed
             val favorite = root.findViewById<View>(R.id.button_favorite)
             if (favorite == null) {
-                Log.d("HubDislikes", "addPlayerButton: favorite == null")
+                Log.d(TAG, "addPlayerButton: favorite == null")
             } else if (favorite.parent !is androidx.constraintlayout.widget.ConstraintLayout) {
-                Log.d("HubDislikes", "addPlayerButton: parent as? ConstraintLayout == null")
+                Log.d(TAG, "addPlayerButton: parent as? ConstraintLayout == null")
             }
-            Log.d("HubDislikes", "bindPlayer: homemusic_player_dislike == null")
+            Log.d(TAG, "bindPlayer: homemusic_player_dislike == null")
             return
         }
         val visible = applies(song)
         button.visibility = if (visible) View.VISIBLE else View.GONE
-        val disliked = visible && song != null && isDisliked(song.id)
+        val mediaId = song?.id
+        val disliked = visible && mediaId != null && isDisliked(mediaId)
+        val resolvedIds = mediaId?.let { id ->
+            try { dislikeMarkTargets(marksStore, id) } catch (e: Exception) { emptySet() }
+        }.orEmpty()
+        val liked = song != null && FavoriteRegistry.resolve(FavoriteRegistry.Kind.SONG, song.id, song.starred != null)
         showDisliked(button, disliked)
-        Log.d("HubDislikes", "bindPlayer button visibility=${button.visibility}, disliked=$disliked")
+        Log.d(
+            TAG,
+            "bindPlayer rebind mediaId=$mediaId resolvedIds=$resolvedIds liked=$liked disliked=$disliked " +
+                "visibility=${button.visibility}",
+        )
+        val playerSupplier = player ?: (root as? PlayerControlView
+            ?: root.findViewById<PlayerControlView>(R.id.now_playing_media_controller_view))
+            ?.let { view -> Supplier { view.player } }
         button.setOnClickListener {
             val activity = activityOf(it.context)
-            if (activity == null) Log.d("HubDislikes", "player click: activityOf == null")
-            if (song != null) {
-                toggleFromPlayer(HubPlays.contextOf(song.id), song) {
-                    if (activity != null) skipIfPlaying(activity, song.id)
+            if (activity == null) Log.d(TAG, "player click: activityOf == null")
+            val item = playerSupplier?.get()?.currentMediaItem
+            val currentSong = songOf(item)
+            val clickMediaId = item?.mediaId ?: currentSong?.id
+            val clickResolvedIds = clickMediaId?.let { id ->
+                try { dislikeMarkTargets(marksStore, id) } catch (e: Exception) { emptySet() }
+            }.orEmpty()
+            val clickLiked = currentSong != null &&
+                FavoriteRegistry.resolve(FavoriteRegistry.Kind.SONG, currentSong.id, currentSong.starred != null)
+            val clickDisliked = currentSong != null && isDisliked(currentSong.id)
+            Log.d(
+                TAG,
+                "player click mediaId=$clickMediaId resolvedIds=$clickResolvedIds " +
+                    "liked=$clickLiked disliked=$clickDisliked",
+            )
+            if (currentSong != null) {
+                toggleFromPlayer(HubPlays.contextOf(currentSong.id), currentSong) {
+                    if (activity != null) skipIfPlaying(activity, currentSong.id)
                 }
             }
         }
@@ -199,10 +256,17 @@ object HubDislikes {
     private fun syncPrefs() = App.getContext().getSharedPreferences(SYNC_PREFS, Context.MODE_PRIVATE)
 
     /** The server/account the local marks belong to; a change clears the old account's marks. */
-    private fun boundAccount(): String? {
-        val server = Preferences.getServer()?.takeIf { it.isNotBlank() } ?: return null
-        val user = Preferences.getUser()?.takeIf { it.isNotBlank() } ?: return null
-        return "$server\n$user\n${HubConfig.remoteUrl().trim()}"
+    internal fun boundAccount(): String? = boundAccount(
+        HubConfig.selectedMusicServer() ?: Preferences.getServer(),
+        Preferences.getUser(),
+        HubConfig.remoteUrl(),
+    )
+
+    /** Pure form, so the account key is testable without Android state. */
+    internal fun boundAccount(server: String?, user: String?, hub: String?): String? {
+        val stableServer = server?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        val accountUser = user?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        return "$stableServer\n$accountUser\n${hub?.trim().orEmpty()}"
     }
 
     /** The durable marks, newest first. */
@@ -225,12 +289,60 @@ object HubDislikes {
         known.putAll(knownSongs)
         for (mark in entries) {
             for (target in mark.targets) {
-                if (!HubTracks.isHub(target) || known.containsKey(target)) continue
-                val song = HubTracks.song(target)
-                if (!song.title.isNullOrBlank() || !song.artist.isNullOrBlank()) known[target] = song
+                if (known.containsKey(target)) continue
+                if (HubTracks.isHub(target)) {
+                    val song = HubTracks.song(target)
+                    if (!song.title.isNullOrBlank() || !song.artist.isNullOrBlank()) known[target] = song
+                }
+                if (!known.containsKey(target)) {
+                    val cached = localTrackMetadata(target)
+                    if (cached != null) known[target] = cached
+                }
             }
         }
-        return dislikedSongsOf(entries, serverRows, known)
+        val rows = serverRows
+        if (rows.isEmpty()) {
+            ensureRowsLoadedAsync(boundAccount())
+        }
+        val resolvedRows = if (serverRows.isNotEmpty()) serverRows else persistedRows(boundAccount())
+        if (serverRows.isEmpty() && resolvedRows.isNotEmpty()) serverRows = resolvedRows
+        // Enrich server rows without title/artist from the Hub catalog or the local cache.
+        val missingMetadata = resolvedRows.filter { it.title.isNullOrBlank() && it.artist.isNullOrBlank() }
+        if (missingMetadata.isNotEmpty()) {
+            Log.d(TAG, "dislikedTracks: rows without metadata=${missingMetadata.size} ids=${missingMetadata.map { it.ndSongId ?: it.ref }}")
+        }
+        for (row in resolvedRows) {
+            val targets = listOfNotNull(
+                row.ref?.trim()?.takeIf { it.isNotEmpty() }?.let { HubTracks.ID_PREFIX + it },
+                row.ndSongId?.trim()?.takeIf { it.isNotEmpty() },
+            )
+            for (target in targets) {
+                if (known.containsKey(target)) continue
+                if (HubTracks.isHub(target)) {
+                    val song = HubTracks.song(target)
+                    if (!song.title.isNullOrBlank() || !song.artist.isNullOrBlank()) known[target] = song
+                }
+                if (!known.containsKey(target)) {
+                    val cached = localTrackMetadata(target)
+                    if (cached != null) known[target] = cached
+                }
+            }
+        }
+        val blocked = activeRemovals() + pendingUndislikes()
+        val result = dislikedSongsOf(entries, resolvedRows, known, blocked)
+        Log.d(TAG, "dislikedTracks: account=${boundAccount()} marks=${entries.size} rows=${resolvedRows.size} blocked=${blocked.size} result=${result.size}")
+        return result
+    }
+
+    /** Fallback metadata for a track from the local download cache (Room). */
+    internal fun localTrackMetadata(id: String): Child? {
+        return try {
+            val download = com.eddyizm.tempus.database.AppDatabase.getInstance().downloadDao().getOne(id)
+            if (download != null && (!download.title.isNullOrBlank() || !download.artist.isNullOrBlank())) download else null
+        } catch (e: Exception) {
+            Log.w(TAG, "local track metadata: ${e.message}")
+            null
+        }
     }
 
     /** Fetches the account's marks from the Hub now (the list screen is opened); errors are ignored. */
@@ -256,36 +368,29 @@ object HubDislikes {
     // The outbox [HubPlays] keeps its events only until the Hub has them: it delivers a mark, it does not hold it.
     private val outboxFile: File get() = File(App.getContext().filesDir, "homemusic_play_events.json")
 
-    private val dislikedIds = ConcurrentHashMap.newKeySet<String>()
-
     @Volatile
     private var marksLoaded = false
 
-    internal fun isDisliked(id: String): Boolean {
-        ensureMarks()
-        return id in dislikedIds
-    }
+    internal fun isDisliked(id: String): Boolean = marks().any { id in it.targets }
 
     @Synchronized
     private fun ensureMarks() {
         if (marksLoaded) return
         marksLoaded = true
         try {
-            dislikedIds.addAll(marksStore.all())
-        } catch (e: Exception) {
-            Log.w(TAG, "read dislike marks: ${e.message}")
-        }
-        try {
             // an unsent dislike of an older build: it becomes a mark before the outbox delivers and drops the event
             val pending = dislikedMarksOf(PlayEventStore(outboxFile).head(Int.MAX_VALUE))
             for ((id, at) in pending) {
-                dislikedIds.add(id)
                 marksStore.set(id, true, at)
             }
         } catch (e: Exception) {
             Log.w(TAG, "read pending dislikes: ${e.message}")
         }
-        Log.d(TAG, "marks loaded: ${dislikedIds.size} disliked")
+        val count = try { marksStore.all().size } catch (e: Exception) {
+            Log.w(TAG, "read dislike marks: ${e.message}")
+            0
+        }
+        Log.d(TAG, "marks loaded: $count disliked")
     }
 
     @Synchronized
@@ -299,7 +404,6 @@ object HubDislikes {
                 emptySet()
             }
             val targets = (existing + id).filter { it.isNotBlank() }.toSet()
-            dislikedIds.add(id)
             val aliases = targets.toMutableSet()
             for (row in serverRows) {
                 val rowTargets = listOfNotNull(
@@ -323,7 +427,6 @@ object HubDislikes {
                 Log.w(TAG, "write dislike mark: ${e.message}")
                 setOf(id)
             }
-            dislikedIds.removeAll(targets)
             val now = System.currentTimeMillis()
             targets.forEach { removedAt[it] = now }
         }
@@ -338,7 +441,7 @@ object HubDislikes {
         if (!HubConfig.isEnabled()) return
         val account = boundAccount() ?: return
         val previous = try { syncPrefs().getString(PREF_ACCOUNT, null) } catch (e: Exception) { null }
-        if (previous != null && previous != account) clearMarks()
+        if (previous != null && previous != account && !sameAccount(previous, account)) clearMarks()
         try { syncPrefs().edit().putString(PREF_ACCOUNT, account).apply() } catch (e: Exception) {
             Log.w(TAG, "write dislike account: ${e.message}")
         }
@@ -351,28 +454,46 @@ object HubDislikes {
         if (!HubConfig.isEnabled()) return
         val account = boundAccount() ?: return
         val previous = try { syncPrefs().getString(PREF_ACCOUNT, null) } catch (e: Exception) { null }
-        if (previous == null || previous == account) return
-        clearMarks()
-        try { syncPrefs().edit().putString(PREF_ACCOUNT, account).apply() } catch (e: Exception) {
-            Log.w(TAG, "write dislike account: ${e.message}")
+        if (previous != null && previous != account && !sameAccount(previous, account)) {
+            clearMarks()
+        }
+        if (previous != account) {
+            try { syncPrefs().edit().putString(PREF_ACCOUNT, account).apply() } catch (e: Exception) {
+                Log.w(TAG, "write dislike account: ${e.message}")
+            }
         }
         syncAccount(account)
     }
 
     private fun syncAccount(account: String) {
         val generation = marksGeneration
+        Log.d(TAG, "sync dislikes: account=$account generation=$generation marks=${marks().size} rows=${serverRows.size}")
         HomeMusic.io.execute {
-            if (generation != marksGeneration || boundAccount() != account) return@execute
-            if (HomeServerStatus.isForcedOffline()) return@execute
+            if (generation != marksGeneration || boundAccount() != account) {
+                val current = boundAccount()
+                if (current != null && current != account) syncAccount(current)
+                return@execute
+            }
+            if (HomeServerStatus.isForcedOffline()) {
+                Log.d(TAG, "sync dislikes: forced offline, skipping account=$account")
+                return@execute
+            }
             val server = try {
                 HubClient.getDislikes()
             } catch (e: Exception) {
+                Log.d(TAG, "sync dislikes: request failed for account=$account: ${e.message}")
                 Log.w(TAG, "sync dislikes: ${e.message}")
                 return@execute
             }
-            if (generation != marksGeneration || boundAccount() != account) return@execute
+            if (generation != marksGeneration || boundAccount() != account) {
+                val current = boundAccount()
+                if (current != null && current != account) syncAccount(current)
+                return@execute
+            }
             serverRows = server
-            mergeServerMarks(dislikeMarksOf(server), generation, account)
+            try { rowsStore.save(account, server) } catch (e: Exception) { Log.w(TAG, "save dislike rows: ${e.message}") }
+            val changed = mergeServerMarks(dislikeMarksOf(server), generation, account)
+            Log.d(TAG, "sync dislikes: account=$account rows=${server.size} merge=$changed marks=${marks().size}")
             // even when the marks did not change, the rows may now give titles/artists to an open list
             notifyChanged()
         }
@@ -410,10 +531,6 @@ object HubDislikes {
             Log.w(TAG, "merge dislike marks: ${e.message}")
             false
         }
-        if (changed) {
-            dislikedIds.clear()
-            dislikedIds.addAll(marksStore.all())
-        }
         return changed
     }
 
@@ -422,9 +539,10 @@ object HubDislikes {
     @Synchronized
     fun clearMarks() {
         marksGeneration++
-        dislikedIds.clear()
         knownSongs.clear()
         serverRows = emptyList()
+        serverRowsLoadRequestedAccount = null
+        try { rowsStore.clear() } catch (e: Exception) { Log.w(TAG, "clear dislike rows: ${e.message}") }
         removedAt.clear()
         marksLoaded = true
         try {
@@ -539,6 +657,25 @@ object HubDislikes {
         return offline
     }
 
+    /** Persists the Hub's dislike rows so their titles survive a restart/offline. */
+    internal class DislikeRowsStore(private val file: File) {
+        private val gson = Gson()
+        fun save(account: String, rows: List<DislikeOut>) {
+            writeAtomically(file, gson.toJson(StoredDislikeRows(account, rows)), "Could not save dislike rows")
+        }
+        fun load(account: String): List<DislikeOut> {
+            if (!file.exists()) return emptyList()
+            val stored = gson.fromJson(file.readText(), StoredDislikeRows::class.java) ?: return emptyList()
+            if (stored.account != account) return emptyList()
+            return stored.rows ?: emptyList()
+        }
+        fun clear() {
+            if (file.exists()) file.delete()
+        }
+    }
+
+    private data class StoredDislikeRows(val account: String? = null, val rows: List<DislikeOut>? = null)
+
     private fun skipIfPlaying(activity: MainActivity, id: String) {
         val future = activity.mediaBrowserListenableFuture ?: return
         future.addListener({
@@ -547,4 +684,16 @@ object HubDislikes {
             if (browser.hasNextMediaItem()) browser.seekToNextMediaItem() else browser.pause()
         }, MoreExecutors.directExecutor())
     }
+}
+
+/** Pure account comparison: only the user changes the account; LAN/Tailscale addresses and Hub URLs do not. */
+internal fun sameAccount(previous: String?, current: String?): Boolean {
+    val prev = previous?.split("\n")
+    val curr = current?.split("\n")
+    if (prev == null || curr == null || prev.size != 3 || curr.size != 3) {
+        return previous == current && !previous.isNullOrBlank()
+    }
+    val prevUser = prev[1].trim()
+    val currUser = curr[1].trim()
+    return prevUser.isNotBlank() && prevUser == currUser
 }

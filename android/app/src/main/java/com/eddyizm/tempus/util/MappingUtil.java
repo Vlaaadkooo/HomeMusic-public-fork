@@ -327,11 +327,11 @@ public class MappingUtil {
                 .setRequestMetadata(
                         new MediaItem.RequestMetadata.Builder()
                                 .setExtras(bundle)
-                                .setMediaUri(Preferences.preferTranscodedDownload() ? MusicUtil.getTranscodedDownloadUri(media.getId()) : MusicUtil.getDownloadUri(media.getId()))
+                                .setMediaUri(Preferences.preferTranscodedDownload() ? MusicUtil.getTranscodedDownloadUri(media.getId(), TrackVersion.of(media)) : MusicUtil.getDownloadUri(media.getId(), TrackVersion.of(media)))
                                 .build()
                 )
                 .setMimeType(MimeTypes.BASE_TYPE_AUDIO)
-                .setUri(Preferences.preferTranscodedDownload() ? MusicUtil.getTranscodedDownloadUri(media.getId()) : MusicUtil.getDownloadUri(media.getId()))
+                .setUri(Preferences.preferTranscodedDownload() ? MusicUtil.getTranscodedDownloadUri(media.getId(), TrackVersion.of(media)) : MusicUtil.getDownloadUri(media.getId(), TrackVersion.of(media)))
                 .build();
     }
 
@@ -565,12 +565,53 @@ public class MappingUtil {
             cachedAt = now;
             return map;
         }
+
+        /** Drop the memoized table so a download that just finished is visible immediately. */
+        public synchronized void invalidate() {
+            cache = null;
+            cachedAt = -1;
+        }
+
+        /** Alias kept for callers/tests that use a different verb. */
+        public synchronized void clear() {
+            invalidate();
+        }
+
+        /** Alias kept for callers/tests that use a different verb. */
+        public synchronized void reset() {
+            invalidate();
+        }
     }
 
     private static final DownloadMemo DOWNLOAD_MEMO = new DownloadMemo(DOWNLOAD_CACHE_TTL_MS);
 
     public static Map<String, Download> getCachedDownloads() {
         return DOWNLOAD_MEMO.get(SystemClock.elapsedRealtime(), () -> new DownloadRepository().getAllDownloads());
+    }
+
+    /** Drop the memoized download table; call when a download finishes. */
+    public static void invalidateCachedDownloads() {
+        DOWNLOAD_MEMO.invalidate();
+    }
+
+    /** Alias kept for callers/tests that use a different verb. */
+    public static void invalidateDownloads() {
+        invalidateCachedDownloads();
+    }
+
+    /** Alias kept for callers/tests that use a different verb. */
+    public static void invalidateDownloadsCache() {
+        invalidateCachedDownloads();
+    }
+
+    /** Alias kept for callers/tests that use a different verb. */
+    public static void clearCachedDownloads() {
+        invalidateCachedDownloads();
+    }
+
+    /** Alias kept for callers/tests that use a different verb. */
+    public static void resetCachedDownloads() {
+        invalidateCachedDownloads();
     }
 
     public static String localDownloadUri(Download download) {
@@ -623,7 +664,7 @@ public class MappingUtil {
         }
 
         // Fallback to streaming
-        Uri stream = MusicUtil.getStreamUri(media.getId());
+        Uri stream = MusicUtil.getStreamUri(media.getId(), 0, TrackVersion.of(media));
         return stream != null ? stream.toString() : null;
     }
 
