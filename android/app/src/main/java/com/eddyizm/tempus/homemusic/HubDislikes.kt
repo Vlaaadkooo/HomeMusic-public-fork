@@ -9,13 +9,16 @@ import android.util.Log
 import android.view.View
 import android.widget.ImageButton
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.PlayerControlView
 import com.eddyizm.tempus.App
 import com.eddyizm.tempus.R
 import com.eddyizm.tempus.subsonic.models.Child
 import com.eddyizm.tempus.subsonic.utils.CacheUtil
 import com.eddyizm.tempus.ui.activity.MainActivity
 import com.eddyizm.tempus.util.Constants
+import com.eddyizm.tempus.util.FavoriteRegistry
 import com.eddyizm.tempus.util.Preferences
 import com.google.android.material.color.MaterialColors
 import com.google.gson.Gson
@@ -26,6 +29,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.function.Supplier
 
 /** The marks an outbox carries: the newest event of a track wins. */
 internal fun dislikedMarksOf(events: List<PlayEvent>): Map<String, Long> {
@@ -165,10 +169,11 @@ object HubDislikes {
      * without a live media item cannot lose it; here it is only bound to the song shown.
      */
     @JvmStatic
-    fun bindPlayer(root: View, song: Child?) {
+    @JvmOverloads
+    fun bindPlayer(root: View, song: Child?, player: Supplier<Player?>? = null) {
         val enabled = HubConfig.isEnabled()
         Log.d(
-            "HubDislikes",
+            TAG,
             "bindPlayer enabled=$enabled, root=${root.javaClass.simpleName}, song=${song?.id}, type=${song?.type}",
         )
         if (!enabled) return
@@ -177,24 +182,50 @@ object HubDislikes {
             // the static button is missing from this player layout: report where the old fallback would have failed
             val favorite = root.findViewById<View>(R.id.button_favorite)
             if (favorite == null) {
-                Log.d("HubDislikes", "addPlayerButton: favorite == null")
+                Log.d(TAG, "addPlayerButton: favorite == null")
             } else if (favorite.parent !is androidx.constraintlayout.widget.ConstraintLayout) {
-                Log.d("HubDislikes", "addPlayerButton: parent as? ConstraintLayout == null")
+                Log.d(TAG, "addPlayerButton: parent as? ConstraintLayout == null")
             }
-            Log.d("HubDislikes", "bindPlayer: homemusic_player_dislike == null")
+            Log.d(TAG, "bindPlayer: homemusic_player_dislike == null")
             return
         }
         val visible = applies(song)
         button.visibility = if (visible) View.VISIBLE else View.GONE
-        val disliked = visible && song != null && isDisliked(song.id)
+        val mediaId = song?.id
+        val disliked = visible && mediaId != null && isDisliked(mediaId)
+        val resolvedIds = mediaId?.let { id ->
+            try { dislikeMarkTargets(marksStore, id) } catch (e: Exception) { emptySet() }
+        }.orEmpty()
+        val liked = song != null && FavoriteRegistry.resolve(FavoriteRegistry.Kind.SONG, song.id, song.starred != null)
         showDisliked(button, disliked)
-        Log.d("HubDislikes", "bindPlayer button visibility=${button.visibility}, disliked=$disliked")
+        Log.d(
+            TAG,
+            "bindPlayer rebind mediaId=$mediaId resolvedIds=$resolvedIds liked=$liked disliked=$disliked " +
+                "visibility=${button.visibility}",
+        )
+        val playerSupplier = player ?: (root as? PlayerControlView
+            ?: root.findViewById<PlayerControlView>(R.id.now_playing_media_controller_view))
+            ?.let { view -> Supplier { view.player } }
         button.setOnClickListener {
             val activity = activityOf(it.context)
-            if (activity == null) Log.d("HubDislikes", "player click: activityOf == null")
-            if (song != null) {
-                toggleFromPlayer(HubPlays.contextOf(song.id), song) {
-                    if (activity != null) skipIfPlaying(activity, song.id)
+            if (activity == null) Log.d(TAG, "player click: activityOf == null")
+            val item = playerSupplier?.get()?.currentMediaItem
+            val currentSong = songOf(item)
+            val clickMediaId = item?.mediaId ?: currentSong?.id
+            val clickResolvedIds = clickMediaId?.let { id ->
+                try { dislikeMarkTargets(marksStore, id) } catch (e: Exception) { emptySet() }
+            }.orEmpty()
+            val clickLiked = currentSong != null &&
+                FavoriteRegistry.resolve(FavoriteRegistry.Kind.SONG, currentSong.id, currentSong.starred != null)
+            val clickDisliked = currentSong != null && isDisliked(currentSong.id)
+            Log.d(
+                TAG,
+                "player click mediaId=$clickMediaId resolvedIds=$clickResolvedIds " +
+                    "liked=$clickLiked disliked=$clickDisliked",
+            )
+            if (currentSong != null) {
+                toggleFromPlayer(HubPlays.contextOf(currentSong.id), currentSong) {
+                    if (activity != null) skipIfPlaying(activity, currentSong.id)
                 }
             }
         }
@@ -298,36 +329,29 @@ object HubDislikes {
     // The outbox [HubPlays] keeps its events only until the Hub has them: it delivers a mark, it does not hold it.
     private val outboxFile: File get() = File(App.getContext().filesDir, "homemusic_play_events.json")
 
-    private val dislikedIds = ConcurrentHashMap.newKeySet<String>()
-
     @Volatile
     private var marksLoaded = false
 
-    internal fun isDisliked(id: String): Boolean {
-        ensureMarks()
-        return id in dislikedIds
-    }
+    internal fun isDisliked(id: String): Boolean = marks().any { id in it.targets }
 
     @Synchronized
     private fun ensureMarks() {
         if (marksLoaded) return
         marksLoaded = true
         try {
-            dislikedIds.addAll(marksStore.all())
-        } catch (e: Exception) {
-            Log.w(TAG, "read dislike marks: ${e.message}")
-        }
-        try {
             // an unsent dislike of an older build: it becomes a mark before the outbox delivers and drops the event
             val pending = dislikedMarksOf(PlayEventStore(outboxFile).head(Int.MAX_VALUE))
             for ((id, at) in pending) {
-                dislikedIds.add(id)
                 marksStore.set(id, true, at)
             }
         } catch (e: Exception) {
             Log.w(TAG, "read pending dislikes: ${e.message}")
         }
-        Log.d(TAG, "marks loaded: ${dislikedIds.size} disliked")
+        val count = try { marksStore.all().size } catch (e: Exception) {
+            Log.w(TAG, "read dislike marks: ${e.message}")
+            0
+        }
+        Log.d(TAG, "marks loaded: $count disliked")
     }
 
     @Synchronized
@@ -341,7 +365,6 @@ object HubDislikes {
                 emptySet()
             }
             val targets = (existing + id).filter { it.isNotBlank() }.toSet()
-            dislikedIds.add(id)
             val aliases = targets.toMutableSet()
             for (row in serverRows) {
                 val rowTargets = listOfNotNull(
@@ -365,7 +388,6 @@ object HubDislikes {
                 Log.w(TAG, "write dislike mark: ${e.message}")
                 setOf(id)
             }
-            dislikedIds.removeAll(targets)
             val now = System.currentTimeMillis()
             targets.forEach { removedAt[it] = now }
         }
@@ -470,10 +492,6 @@ object HubDislikes {
             Log.w(TAG, "merge dislike marks: ${e.message}")
             false
         }
-        if (changed) {
-            dislikedIds.clear()
-            dislikedIds.addAll(marksStore.all())
-        }
         return changed
     }
 
@@ -482,7 +500,6 @@ object HubDislikes {
     @Synchronized
     fun clearMarks() {
         marksGeneration++
-        dislikedIds.clear()
         knownSongs.clear()
         serverRows = emptyList()
         serverRowsLoadRequestedAccount = null
