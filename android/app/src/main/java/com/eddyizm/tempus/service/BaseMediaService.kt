@@ -5,6 +5,7 @@ import android.app.PendingIntent.FLAG_IMMUTABLE
 import android.app.PendingIntent.FLAG_UPDATE_CURRENT
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -375,6 +376,10 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
                     else -> false
                 }
                 if (!recoverable) return
+
+                // If the track is on the phone, switch the current item to its local file
+                // instead of retrying the dead stream.
+                remapQueueFromDownloads(player)
 
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - lastPlayerErrorRecoveryMs >= playerErrorRecoveryThrottleMs) {
@@ -880,6 +885,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
         handoff = PrimaryPlayerHandoff(),
         nextItem = { nextQueueItem() },
         nextItemDurationMs = { nextQueueItem()?.knownDurationMs() },
+        seekLeadMs = { seekLag.leadMs.toLong() },
     )
 
     /** Queue item duration from its extras (seconds), or null when it is unknown. */
@@ -1008,6 +1014,13 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
         }
     }
 
+    /** Active output route for the go/no-go threshold; speaker when it cannot be told. */
+    private fun currentAudioRoute(): AudioRoute {
+        val audioManager = getSystemService(AudioManager::class.java) ?: return AudioRoute.SPEAKER
+        val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        return audioRouteForDeviceTypes(devices.map { it.type })
+    }
+
     private fun logCrossfadeTick(
         coordinator: CrossfadeCoordinator,
         stateBefore: CrossfadeCoordinator.State,
@@ -1054,15 +1067,17 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
         if (rampEndMs != null && rampEndMs != lastLoggedRampEndMs) {
             lastLoggedRampEndMs = rampEndMs
             val maxOffsetMs = rampOffsetMetrics.maxOffsetMs
-            Log.d(TAG, "crossfade tick #$crossfadeTickNumber ramp end " +
+            val route = currentAudioRoute()
+            val thresholdMs = goNoGoThresholdMs(route)
+            Log.d(TAG, "crossfade tick #$crossfadeTickNumber ramp end route=${route.logLabel} " +
                 "offsetAtRampStart=$rampStartMs ms offsetAtRampEnd=$rampEndMs ms " +
                 "maxOffset=$maxOffsetMs ms seekLagMs=${seekLag.lastSeekLagMs} " +
                 "lead=${seekLag.leadMs}ms")
-            if (maxOffsetMs > CROSSFADE_GO_NO_GO_OFFSET_MS) {
-                Log.w(TAG, "crossfade go/no-go FAILED: max ramp offset " +
-                    "$maxOffsetMs ms > $CROSSFADE_GO_NO_GO_OFFSET_MS ms")
+            if (maxOffsetMs > thresholdMs) {
+                Log.w(TAG, "crossfade go/no-go FAILED route=${route.logLabel}: max ramp offset " +
+                    "$maxOffsetMs ms > $thresholdMs ms")
             } else {
-                Log.d(TAG, "crossfade go/no-go ok: max ramp offset $maxOffsetMs ms")
+                Log.d(TAG, "crossfade go/no-go ok route=${route.logLabel}: max ramp offset $maxOffsetMs ms")
             }
         }
 
@@ -1701,6 +1716,10 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             val mapped = itemsToProcess.map { (_, old) -> MappingUtil.mapMediaItem(old) }
             val queuedUris = itemsToProcess.map { it.second.requestMetadata.mediaUri?.toString() }
             val mappedUris = mapped.map { it.requestMetadata.mediaUri?.toString() }
+            queuedUris.zip(mappedUris).forEachIndexed { offset, (queuedUri, mappedUri) ->
+                val replaced = com.eddyizm.tempus.homemusic.QueueRemap.replaces(queuedUri, mappedUri)
+                Log.d(TAG, "remapQueue: id=${itemsToProcess[offset].second.mediaId} queuedUri=$queuedUri mappedUri=$mappedUri replaced=$replaced")
+            }
             QueueRemap.replaceOffsets(queuedUris, mappedUris).map { offset ->
                 Pair(itemsToProcess[offset].first, mapped[offset])
             }
@@ -2032,7 +2051,6 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
 
 private const val WIDGET_UPDATE_INTERVAL_MS = 1000L
 private const val CROSSFADE_GAIN_MISMATCH_THRESHOLD = 0.05f
-private const val CROSSFADE_GO_NO_GO_OFFSET_MS = 30L
 
 /**
  * Windows whose artwork is worth prewarming when the timeline changes: the current item and
