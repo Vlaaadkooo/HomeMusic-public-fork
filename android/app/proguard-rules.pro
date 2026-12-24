@@ -29,6 +29,8 @@
 # HomeMusic: Hub JSON models (Gson reflection) and the WebView JavaScript bridge
 -keep class com.eddyizm.tempus.homemusic.Hub*Item { *; }
 -keep class com.eddyizm.tempus.homemusic.HubMe { *; }
+-keep class com.eddyizm.tempus.homemusic.Dislike* { *; }
+-keep class com.eddyizm.tempus.homemusic.DislikeMarkStore$* { *; }
 -keep class com.eddyizm.tempus.homemusic.HubAssistantTask { *; }
 -keep class com.eddyizm.tempus.homemusic.HubUpload { *; }
 -keep class com.eddyizm.tempus.homemusic.HubAppRelease { *; }

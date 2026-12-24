@@ -877,7 +877,7 @@ class UpnpPlayer(
         @JvmStatic
         fun streamUrlFor(item: MediaItem): String? =
             if (item.mediaMetadata.extras?.getString("type") == Constants.MEDIA_TYPE_MUSIC) {
-                MusicUtil.getStreamUri(item.mediaId, 0, TrackVersion.fromBundle(item.mediaMetadata.extras)).toString()
+                MusicUtil.getStreamUri(item.mediaId, 0, TrackVersion.fromBundle(item.mediaMetadata.extras))?.toString()
             } else {
                 item.localConfiguration?.uri?.toString()
             }
