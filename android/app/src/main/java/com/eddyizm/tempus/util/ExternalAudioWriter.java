@@ -116,13 +116,13 @@ public class ExternalAudioWriter {
         String uriString = Preferences.getDownloadDirectoryUri();
         if (uriString == null) {
             if (!automatic) notifyUnavailable(context);
-            progress.onFailed(context);
+            progress.onFailed(context, child.getId(), child.getTitle(), child.getArtist(), null);
             return;
         }
 
         DocumentFile directory = DocumentFile.fromTreeUri(context, Uri.parse(uriString));
         if (directory == null || !directory.canWrite()) {
-            progress.onFailed(context);
+            progress.onFailed(context, child.getId(), child.getTitle(), child.getArtist(), null);
             if (!automatic) notifyFolderError(context);
             return;
         }
@@ -142,7 +142,7 @@ public class ExternalAudioWriter {
                 : null;
         if (mediaUri == null) {
             ExternalDownloadMetadataStore.remove(metadataKey);
-            progress.onFailed(context);
+            progress.onFailed(context, child.getId(), child.getTitle(), child.getArtist(), null);
             return;
         }
 
@@ -166,7 +166,7 @@ public class ExternalAudioWriter {
                 int responseCode = connection.getResponseCode();
                 if (responseCode >= HttpURLConnection.HTTP_BAD_REQUEST) {
                     ExternalDownloadMetadataStore.remove(metadataKey);
-                    progress.onFailed(context);
+                    progress.onFailed(context, child.getId(), child.getTitle(), child.getArtist(), null);
                     return;
                 }
 
@@ -192,7 +192,7 @@ public class ExternalAudioWriter {
                 }
             } else {
                 ExternalDownloadMetadataStore.remove(metadataKey);
-                progress.onFailed(context);
+                progress.onFailed(context, child.getId(), child.getTitle(), child.getArtist(), null);
                 return;
             }
 
@@ -248,7 +248,7 @@ public class ExternalAudioWriter {
                     return;
                 } else {
                     // This is a user-owned file. Never replace or delete it on a name collision.
-                    progress.onFailed(context);
+                    progress.onFailed(context, child.getId(), child.getTitle(), child.getArtist(), null);
                     return;
                 }
             }
@@ -256,7 +256,7 @@ public class ExternalAudioWriter {
             targetFile = directory.createFile(mimeType, fileName);
             if (targetFile == null) {
                 ExternalDownloadMetadataStore.remove(metadataKey);
-                progress.onFailed(context);
+                progress.onFailed(context, child.getId(), child.getTitle(), child.getArtist(), null);
                 return;
             }
 
@@ -266,7 +266,7 @@ public class ExternalAudioWriter {
                 if (out == null) {
                     targetFile.delete();
                     ExternalDownloadMetadataStore.remove(metadataKey);
-                    progress.onFailed(context);
+                    progress.onFailed(context, child.getId(), child.getTitle(), child.getArtist(), null);
                     return;
                 }
 
@@ -288,20 +288,20 @@ public class ExternalAudioWriter {
                 if (total <= 0) {
                     targetFile.delete();
                     ExternalDownloadMetadataStore.remove(metadataKey);
-                    progress.onFailed(context);
+                    progress.onFailed(context, child.getId(), child.getTitle(), child.getArtist(), null);
                     return;
                 }
 
                 if (remoteLength > 0 && total != remoteLength) {
                     targetFile.delete();
                     ExternalDownloadMetadataStore.remove(metadataKey);
-                    progress.onFailed(context);
+                    progress.onFailed(context, child.getId(), child.getTitle(), child.getArtist(), null);
                     return;
                 }
 
                 ExternalDownloadMetadataStore.recordSize(metadataKey, total);
                 recordDownload(child, targetUri, playlistId, playlistName);
-                progress.onSuccess(context);
+                progress.onSuccess(context, child.getId());
                 ExternalAudioReader.refreshCacheAsync();
             }
         } catch (Exception e) {
@@ -309,7 +309,7 @@ public class ExternalAudioWriter {
                 targetFile.delete();
             }
             ExternalDownloadMetadataStore.remove(metadataKey);
-            progress.onFailed(context);
+            progress.onFailed(context, child.getId(), child.getTitle(), child.getArtist(), null);
         } finally {
             if (connection != null) {
                 connection.disconnect();
