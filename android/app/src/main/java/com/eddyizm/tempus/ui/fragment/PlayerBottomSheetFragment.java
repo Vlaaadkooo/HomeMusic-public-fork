@@ -625,7 +625,11 @@ public class PlayerBottomSheetFragment extends Fragment {
     }
 
     public void goToControllerPage() {
-        if (getContext() == null || !isAdded() || getView() == null) return;
+        if (getContext() == null || !isAdded() || getView() == null || bind == null) return;
+        // The outer vertical pager may still be on the queue page (1); switch it
+        // back to the player page (0) as well, otherwise the inner pager change
+        // below is not visible (issue #10).
+        bind.playerBodyLayout.playerBodyBottomSheetViewPager.setCurrentItem(0, false);
         PlayerControllerVerticalPager playerControllerVerticalPager = (PlayerControllerVerticalPager) bind.playerBodyLayout.playerBodyBottomSheetViewPager.getAdapter();
         if (playerControllerVerticalPager != null) {
             PlayerControllerFragment playerControllerFragment = (PlayerControllerFragment) playerControllerVerticalPager.getRegisteredFragment(0);
