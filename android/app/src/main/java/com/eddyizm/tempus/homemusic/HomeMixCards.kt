@@ -40,34 +40,61 @@ object HomeMixCards {
     }
 
     /**
-     * Asks the Hub for today's mix (on every return to Главная: it is replaced each morning). Offline the Hub is not
-     * asked: the card takes the mix the phone keeps. The tag is a [HubMixToday] online, a [MixOffline.LocalMix] offline.
+     * Shows the cached snapshot first (today, then yesterday), never waits for the server on the UI path. Only when the
+     * server is confirmed online does it ask the Hub for today's mix, and only saves/updates when the snapshot changed.
      */
     @JvmStatic
     fun refresh(fragment: Fragment, root: View?) {
         root ?: return
         val context = root.context.applicationContext
-        if (shouldOpenLocally(CacheUtil.isConnected(), HomeServerStatus.isEffectiveOffline())) {
-            HomeMusic.io.execute {
-                val local = runCatching { MixOffline.localMix(context) }.onFailure { Log.w(TAG, "local mix: ${it.message}") }.getOrNull()
-                HomeMusic.main.post {
-                    if (fragment.view == null) return@post
-                    root.tag = local
-                    show(root, null, local)
-                }
+        // 1. show the cache instantly
+        val cached = MixSnapshotStore.best()
+        HomeMusic.main.post {
+            if (fragment.view == null) return@post
+            if (cached != null) {
+                root.tag = cached
+                showSnapshot(root, cached)
+            } else {
+                root.tag = null
+                showUnavailable(root)
             }
-            return
         }
+        // 2. ask the Hub only when the server is confirmed online
+        val confirmedOnline = CacheUtil.isConnected() && !HomeServerStatus.isForcedOffline() &&
+            HomeServerStatus.isOnline()
+        if (!confirmedOnline) return
         HomeMusic.io.execute {
             val today = runCatching { HubClient.mixToday() }.onFailure { Log.w(TAG, "mix: ${it.message}") }.getOrNull()
-            // the phone learns the mix's playlist now, so a download of it by hand is the mix's (see MixOffline.adoptPlaylist)
-            today?.mix?.let { runCatching { MixOffline.rememberToday(it) } }
+            val mix = today?.mix ?: return@execute
+            runCatching { MixOffline.rememberToday(mix) }
+            val snapshot = MixSnapshot.fromMix(mix)
+            val current = MixSnapshotStore.today()
+            if (MixSnapshot.normalized(current, snapshot)) return@execute
+            MixSnapshotStore.save(snapshot)
             HomeMusic.main.post {
-                if (fragment.view == null || today == null) return@post
-                root.tag = today
-                show(root, today, null)
+                if (fragment.view == null) return@post
+                root.tag = snapshot
+                showSnapshot(root, snapshot)
             }
         }
+    }
+
+    private fun showSnapshot(root: View, snapshot: MixSnapshot) {
+        val res = root.resources
+        root.findViewById<TextView>(R.id.homemusic_mix_title).text =
+            snapshot.title.takeIf { it.isNotBlank() } ?: res.getString(R.string.homemusic_mix_title)
+        val total = snapshot.tracks.size
+        root.findViewById<TextView>(R.id.homemusic_mix_subtitle).text =
+            res.getQuantityString(R.plurals.homemusic_mix_songs, total, total)
+        root.findViewById<View>(R.id.homemusic_mix_play).visibility =
+            if (snapshot.tracks.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun showUnavailable(root: View) {
+        val res = root.resources
+        root.findViewById<TextView>(R.id.homemusic_mix_title).text = res.getString(R.string.homemusic_mix_unavailable)
+        root.findViewById<TextView>(R.id.homemusic_mix_subtitle).text = res.getString(R.string.homemusic_mix_unavailable_hint)
+        root.findViewById<View>(R.id.homemusic_mix_play).visibility = View.GONE
     }
 
     /**
@@ -109,6 +136,17 @@ object HomeMixCards {
     /** Offline: the mix the phone keeps, on its own page. Online: the Navidrome playlist «Микс дня», or the Hub's pages. */
     private fun openMix(fragment: Fragment, root: View) {
         val activity = fragment.activity as? MainActivity ?: return
+        val snapshot = (root.tag as? MixSnapshot) ?: MixSnapshotStore.best()
+        val confirmedOnline = CacheUtil.isConnected() && !HomeServerStatus.isForcedOffline() && HomeServerStatus.isOnline()
+        if (snapshot != null && !confirmedOnline) {
+            // open the cached snapshot without any network
+            val playlist = Playlist(snapshot.playlistId, snapshot.title.ifBlank { null }, snapshot.tracks.sumOf { (it.duration ?: 0).toLong() }, snapshot.tracks.firstOrNull()?.coverArtId)
+            playlist.songCount = snapshot.tracks.size
+            val bundle = Bundle().apply { putParcelable(Constants.PLAYLIST_OBJECT, playlist) }
+            runCatching { activity.navController.navigate(R.id.action_homeFragment_to_playlistPageFragment, bundle) }
+                .onFailure { Log.w(TAG, "open the mix", it) }
+            return
+        }
         if (shouldOpenLocally(CacheUtil.isConnected(), HomeServerStatus.isEffectiveOffline())) {
             openLocalMix(fragment, activity)
             return
@@ -117,7 +155,15 @@ object HomeMixCards {
         val mix = today?.mix
         val playlistId = mix?.ndPlaylistId
         if (mix == null || playlistId.isNullOrBlank()) {
-            HubNavigator.open(activity, if (today?.onboarding == true) "/taste" else "/")
+            if (snapshot == null) {
+                Toast.makeText(activity, R.string.homemusic_mix_unavailable, Toast.LENGTH_SHORT).show()
+                return
+            }
+            val playlist = Playlist(snapshot.playlistId, snapshot.title.ifBlank { null }, snapshot.tracks.sumOf { (it.duration ?: 0).toLong() }, snapshot.tracks.firstOrNull()?.coverArtId)
+            playlist.songCount = snapshot.tracks.size
+            val bundle = Bundle().apply { putParcelable(Constants.PLAYLIST_OBJECT, playlist) }
+            runCatching { activity.navController.navigate(R.id.action_homeFragment_to_playlistPageFragment, bundle) }
+                .onFailure { Log.w(TAG, "open the mix", it) }
             return
         }
         HomeMusic.io.execute {
@@ -165,6 +211,19 @@ object HomeMixCards {
     private fun playMix(fragment: Fragment, root: View) {
         val activity = fragment.activity as? MainActivity ?: return
         val local = root.tag as? MixOffline.LocalMix
+        val snapshot = (root.tag as? MixSnapshot) ?: MixSnapshotStore.best()
+        val confirmedOnline = CacheUtil.isConnected() && !HomeServerStatus.isForcedOffline() && HomeServerStatus.isOnline()
+        if (!confirmedOnline) {
+            val context = activity.applicationContext
+            val localMix = runCatching { MixOffline.localMix(context) }.getOrNull()
+            val songs = localMix?.songs.orEmpty()
+            if (localMix == null || songs.isEmpty()) {
+                Toast.makeText(activity, R.string.homemusic_play_failed, Toast.LENGTH_SHORT).show()
+                return
+            }
+            HubPlayer.playQueue(activity, songs.map { HubTracks.Item().apply { songId = it.id; this.context = mixContext(localMix.mixId) } }, 0, "mix_card")
+            return
+        }
         if (shouldOpenLocally(CacheUtil.isConnected(), HomeServerStatus.isEffectiveOffline())) {
             val songs = local?.songs.orEmpty()
             if (local == null || songs.isEmpty()) {

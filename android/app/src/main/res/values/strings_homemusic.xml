@@ -330,6 +330,8 @@
     <string name="homemusic_mix_partial_toast">«Микс дня»: на телефоне %1$d из %2$d песен</string>
     <string name="homemusic_mix_onboarding">Выберите исполнителей</string>
     <string name="homemusic_mix_none">Появится утром</string>
+    <string name="homemusic_mix_unavailable">Микс дня недоступен</string>
+    <string name="homemusic_mix_unavailable_hint">Нужно подключиться к серверу</string>
     <string name="homemusic_mix_play">Слушать микс дня</string>
     <plurals name="homemusic_mix_songs">
         <item quantity="one">%d песня</item>
