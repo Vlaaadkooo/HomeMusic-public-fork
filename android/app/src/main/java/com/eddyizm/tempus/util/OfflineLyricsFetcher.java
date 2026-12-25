@@ -76,28 +76,59 @@ public final class OfflineLyricsFetcher {
     }
 
     public static void fetchAsync(@Nullable Context context, @Nullable Child song, @Nullable Uri localUri) {
-        if (context == null || song == null || isEmpty(song.getId())) return;
+        fetchAsync(context, song, localUri, null);
+    }
+
+    public static void fetchAsync(@Nullable Context context, @Nullable Child song, @Nullable Uri localUri, @Nullable Runnable onComplete) {
+        if (context == null || song == null || isEmpty(song.getId())) {
+            if (onComplete != null) onComplete.run();
+            return;
+        }
         String songId = song.getId();
-        if (!PENDING.add(songId)) return;
+        if (!PENDING.add(songId)) {
+            // Already in progress: do not run callback now; the in-flight fetch will finish on its own.
+            return;
+        }
         Context appContext = appContext(context);
         EXECUTOR.execute(() -> {
             try {
                 fetchSync(appContext, songId, song, localUri, null);
             } finally {
                 PENDING.remove(songId);
+                if (onComplete != null) {
+                    try {
+                        onComplete.run();
+                    } catch (Exception ignored) {
+                    }
+                }
             }
         });
     }
 
     public static void fetchAsync(@Nullable Context context, @Nullable String songId, @Nullable File localFile) {
-        if (context == null || isEmpty(songId)) return;
-        if (!PENDING.add(songId)) return;
+        fetchAsync(context, songId, localFile, null);
+    }
+
+    public static void fetchAsync(@Nullable Context context, @Nullable String songId, @Nullable File localFile, @Nullable Runnable onComplete) {
+        if (context == null || isEmpty(songId)) {
+            if (onComplete != null) onComplete.run();
+            return;
+        }
+        if (!PENDING.add(songId)) {
+            return;
+        }
         Context appContext = appContext(context);
         EXECUTOR.execute(() -> {
             try {
                 fetchSync(appContext, songId, null, null, localFile);
             } finally {
                 PENDING.remove(songId);
+                if (onComplete != null) {
+                    try {
+                        onComplete.run();
+                    } catch (Exception ignored) {
+                    }
+                }
             }
         });
     }
@@ -254,8 +285,8 @@ public final class OfflineLyricsFetcher {
 
             HttpURLConnection conn = (HttpURLConnection) new URL(url.toString()).openConnection();
             conn.setRequestMethod("GET");
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(10000);
+            conn.setConnectTimeout(4000);
+            conn.setReadTimeout(4000);
             conn.setRequestProperty("User-Agent", "HomeMusic/1.0");
             if (conn.getResponseCode() != 200) {
                 conn.disconnect();

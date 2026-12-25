@@ -63,9 +63,16 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
     private final FavoriteRepository favoriteRepository;
     private final OpenRepository openRepository;
     private final LyricsRepository lyricsRepository;
+    public static final int LYRICS_STATUS_IDLE = 0;
+    public static final int LYRICS_STATUS_SEARCHING = 1;
+    public static final int LYRICS_STATUS_FOUND = 2;
+    public static final int LYRICS_STATUS_NOT_FOUND = 3;
+    public static final int LYRICS_STATUS_OFFLINE = 4;
+
     private final MutableLiveData<String> lyricsLiveData = new MutableLiveData<>(null);
     private final MutableLiveData<LyricsList> lyricsListLiveData = new MutableLiveData<>(null);
     private final MutableLiveData<Boolean> lyricsCachedLiveData = new MutableLiveData<>(false);
+    private final MutableLiveData<Integer> lyricsStatusLiveData = new MutableLiveData<>(LYRICS_STATUS_IDLE);
     private final MutableLiveData<String> descriptionLiveData = new MutableLiveData<>(null);
     private final MutableLiveData<Child> liveMedia = new MutableLiveData<>(null);
     private final MutableLiveData<AlbumID3> liveAlbum = new MutableLiveData<>(null);
@@ -169,12 +176,14 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
         lyricsLiveData.postValue(null);
         lyricsListLiveData.postValue(null);
         lyricsCachedLiveData.postValue(false);
+        lyricsStatusLiveData.postValue(LYRICS_STATUS_SEARCHING);
 
         clearCachedLyricsObserver();
 
         String songId = media != null ? media.getId() : currentSongId;
 
         if (TextUtils.isEmpty(songId) || owner == null) {
+            lyricsStatusLiveData.postValue(LYRICS_STATUS_IDLE);
             return;
         }
 
@@ -188,12 +197,33 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
         }
 
         if (media == null) {
+            if (cachedLyrics == null || !hasLyricsCache(cachedLyrics)) {
+                if (Preferences.isForcedOfflineActive() || !NetworkUtil.hasInternet()) {
+                    lyricsStatusLiveData.postValue(LYRICS_STATUS_OFFLINE);
+                } else {
+                    lyricsStatusLiveData.postValue(LYRICS_STATUS_NOT_FOUND);
+                }
+            }
             return;
         }
 
-        if (!NetworkUtil.isOffline()) {
-            OfflineLyricsFetcher.fetchAsync(getApplication().getApplicationContext(), media, null);
-        }
+        final String finalSongId = songId;
+        OfflineLyricsFetcher.fetchAsync(getApplication().getApplicationContext(), media, null, () -> {
+            if (!finalSongId.equals(currentSongId)) return;
+            LyricsCache result = lyricsRepository.getLyrics(finalSongId);
+            if (result != null && hasLyricsCache(result)) {
+                onCachedLyricsChanged(result);
+                lyricsStatusLiveData.postValue(LYRICS_STATUS_FOUND);
+            } else if (Preferences.isForcedOfflineActive() || !NetworkUtil.hasInternet()) {
+                lyricsStatusLiveData.postValue(LYRICS_STATUS_OFFLINE);
+            } else {
+                lyricsStatusLiveData.postValue(LYRICS_STATUS_NOT_FOUND);
+            }
+        });
+    }
+
+    private boolean hasLyricsCache(LyricsCache cache) {
+        return cache != null && (!TextUtils.isEmpty(cache.getLyrics()) || !TextUtils.isEmpty(cache.getStructuredLyrics()));
     }
 
     public LiveData<Child> getLiveMedia() {
@@ -235,7 +265,7 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
         currentSongId = mediaId;
 
         if (!TextUtils.isEmpty(mediaId)) {
-            refreshMediaInfo(owner, null);
+            refreshMediaInfo(owner, local);
         } else {
             clearCachedLyricsObserver();
             lyricsLiveData.postValue(null);
@@ -380,6 +410,7 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
         }
 
         lyricsCachedLiveData.postValue(true);
+        lyricsStatusLiveData.postValue(LYRICS_STATUS_FOUND);
 
         if (!TextUtils.isEmpty(lyricsCache.getStructuredLyrics())) {
             try {
@@ -454,6 +485,10 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
 
     public LiveData<Boolean> getLyricsCachedState() {
         return lyricsCachedLiveData;
+    }
+
+    public LiveData<Integer> getLyricsStatus() {
+        return lyricsStatusLiveData;
     }
 
     public void changeSyncLyricsState() {

@@ -34,6 +34,7 @@ import androidx.media3.session.SessionToken;
 import com.eddyizm.tempus.R;
 import com.eddyizm.tempus.databinding.InnerFragmentPlayerLyricsBinding;
 import com.eddyizm.tempus.service.MediaService;
+import com.eddyizm.tempus.subsonic.models.Child;
 import com.eddyizm.tempus.subsonic.models.Line;
 import com.eddyizm.tempus.subsonic.models.LyricsList;
 import com.eddyizm.tempus.util.LyricsTimeline;
@@ -61,6 +62,7 @@ public class PlayerLyricsFragment extends Fragment {
     private String currentLyrics;
     private LyricsList currentLyricsList;
     private String currentDescription;
+    private int currentStatus = PlayerBottomSheetViewModel.LYRICS_STATUS_IDLE;
 
     private final List<TextView> lineViews = new ArrayList<>();
     private final List<Integer> lineStarts = new ArrayList<>();
@@ -138,6 +140,10 @@ public class PlayerLyricsFragment extends Fragment {
                         Toast.LENGTH_SHORT).show();
             }
         });
+        bind.lyricsRetryButton.setOnClickListener(view -> {
+            Child media = playerBottomSheetViewModel.getLiveMedia().getValue();
+            playerBottomSheetViewModel.refreshMediaInfo(getViewLifecycleOwner(), media);
+        });
     }
 
     private void initializeBrowser() {
@@ -182,6 +188,10 @@ public class PlayerLyricsFragment extends Fragment {
             currentDescription = description;
             updatePanelContent();
         });
+        playerBottomSheetViewModel.getLyricsStatus().observe(getViewLifecycleOwner(), status -> {
+            currentStatus = (status == null) ? PlayerBottomSheetViewModel.LYRICS_STATUS_IDLE : status;
+            updatePanelContent();
+        });
     }
 
     private void observeDownloadState() {
@@ -210,6 +220,8 @@ public class PlayerLyricsFragment extends Fragment {
             bind.nowPlayingSongLyricsTextView.setVisibility(View.GONE);
             bind.emptyDescriptionImageView.setVisibility(View.GONE);
             bind.titleEmptyDescriptionLabel.setVisibility(View.GONE);
+            bind.lyricsProgressBar.setVisibility(View.GONE);
+            bind.lyricsRetryButton.setVisibility(View.GONE);
             bind.syncLyricsTapButton.setVisibility(View.VISIBLE);
             bind.downloadLyricsButton.setVisibility(View.VISIBLE);
             bind.downloadLyricsButton.setEnabled(true);
@@ -223,6 +235,8 @@ public class PlayerLyricsFragment extends Fragment {
             bind.lyricsLinesContainer.setVisibility(View.GONE);
             bind.emptyDescriptionImageView.setVisibility(View.GONE);
             bind.titleEmptyDescriptionLabel.setVisibility(View.GONE);
+            bind.lyricsProgressBar.setVisibility(View.GONE);
+            bind.lyricsRetryButton.setVisibility(View.GONE);
             bind.syncLyricsTapButton.setVisibility(View.GONE);
             bind.downloadLyricsButton.setVisibility(View.VISIBLE);
             bind.downloadLyricsButton.setEnabled(true);
@@ -248,6 +262,23 @@ public class PlayerLyricsFragment extends Fragment {
             bind.lyricsLinesContainer.setVisibility(View.GONE);
             bind.emptyDescriptionImageView.setVisibility(View.VISIBLE);
             bind.titleEmptyDescriptionLabel.setVisibility(View.VISIBLE);
+            if (currentStatus == PlayerBottomSheetViewModel.LYRICS_STATUS_SEARCHING) {
+                bind.titleEmptyDescriptionLabel.setText(R.string.player_lyrics_searching);
+                bind.lyricsProgressBar.setVisibility(View.VISIBLE);
+                bind.lyricsRetryButton.setVisibility(View.GONE);
+            } else if (currentStatus == PlayerBottomSheetViewModel.LYRICS_STATUS_OFFLINE) {
+                bind.titleEmptyDescriptionLabel.setText(R.string.player_lyrics_offline);
+                bind.lyricsProgressBar.setVisibility(View.GONE);
+                bind.lyricsRetryButton.setVisibility(View.VISIBLE);
+            } else if (currentStatus == PlayerBottomSheetViewModel.LYRICS_STATUS_NOT_FOUND) {
+                bind.titleEmptyDescriptionLabel.setText(R.string.player_lyrics_not_found);
+                bind.lyricsProgressBar.setVisibility(View.GONE);
+                bind.lyricsRetryButton.setVisibility(View.VISIBLE);
+            } else {
+                bind.titleEmptyDescriptionLabel.setText(R.string.description_empty_title);
+                bind.lyricsProgressBar.setVisibility(View.GONE);
+                bind.lyricsRetryButton.setVisibility(View.GONE);
+            }
             bind.syncLyricsTapButton.setVisibility(View.GONE);
             bind.downloadLyricsButton.setVisibility(View.GONE);
             bind.downloadLyricsButton.setEnabled(false);
