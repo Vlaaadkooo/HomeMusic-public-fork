@@ -412,9 +412,16 @@ public class PlayerLyricsFragment extends Fragment {
         if (lit > text.length()) lit = text.length();
 
         SpannableString spannable = new SpannableString(text);
-        int activeColor = resolveColor(android.R.attr.textColorPrimary, R.color.lyricsTextColor);
+        int accentColor = resolveColor(android.R.attr.colorAccent, R.color.lyricsTextColor);
+        int baseColor = resolveColor(android.R.attr.textColorSecondary, R.color.shadowsLyricsTextColor);
+        // Base (unfilled) part of the active line stays muted; the filled part uses
+        // the bright accent color so the word-fill animation is actually visible.
+        if (text.length() > 0) {
+            spannable.setSpan(new ForegroundColorSpan(baseColor), 0, text.length(),
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
         if (lit > 0) {
-            spannable.setSpan(new ForegroundColorSpan(activeColor), 0, lit, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            spannable.setSpan(new ForegroundColorSpan(accentColor), 0, lit, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         tv.setText(spannable);
     }
