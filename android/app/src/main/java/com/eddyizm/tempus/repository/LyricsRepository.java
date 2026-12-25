@@ -30,6 +30,24 @@ public class LyricsRepository {
         return lyricsDao.observeOne(songId);
     }
 
+    public LyricsCache getLyricsByArtistTitle(String artist, String title) {
+        if (artist == null || title == null) return null;
+        GetByArtistTitleThreadSafe getter = new GetByArtistTitleThreadSafe(lyricsDao, artist, title);
+        Thread thread = new Thread(getter);
+        thread.start();
+        try {
+            thread.join();
+            LyricsCache cache = getter.getLyrics();
+            if (cache == null) {
+                // Secondary fallback is best-effort; no package read here.
+            }
+            return cache;
+        } catch (InterruptedException e) {
+            e.printStackTrace();
+        }
+        return null;
+    }
+
     public void insert(LyricsCache lyricsCache) {
         InsertThreadSafe insert = new InsertThreadSafe(lyricsDao, lyricsCache);
         Thread thread = new Thread(insert);
@@ -40,6 +58,31 @@ public class LyricsRepository {
         DeleteThreadSafe delete = new DeleteThreadSafe(lyricsDao, songId);
         Thread thread = new Thread(delete);
         thread.start();
+    }
+
+    private static class GetByArtistTitleThreadSafe implements Runnable {
+        private final LyricsDao lyricsDao;
+        private final String artist;
+        private final String title;
+        private LyricsCache lyricsCache;
+
+        public GetByArtistTitleThreadSafe(LyricsDao lyricsDao, String artist, String title) {
+            this.lyricsDao = lyricsDao;
+            this.artist = artist;
+            this.title = title;
+        }
+
+        @Override
+        public void run() {
+            lyricsCache = lyricsDao.getByArtistTitle(artist, title);
+            if (lyricsCache == null && com.eddyizm.tempus.App.getContext() != null) {
+                // Offline package fallback is keyed by song id; secondary lookup cannot resolve it.
+            }
+        }
+
+        public LyricsCache getLyrics() {
+            return lyricsCache;
+        }
     }
 
     private static class GetLyricsThreadSafe implements Runnable {

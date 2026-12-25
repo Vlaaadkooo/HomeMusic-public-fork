@@ -16,6 +16,9 @@ public interface LyricsDao {
     @Query("SELECT * FROM lyrics_cache WHERE song_id = :songId")
     LiveData<LyricsCache> observeOne(String songId);
 
+    @Query("SELECT * FROM lyrics_cache WHERE lower(ifnull(artist,'')) = lower(:artist) AND lower(ifnull(title,'')) = lower(:title) LIMIT 1")
+    LyricsCache getByArtistTitle(String artist, String title);
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     void insert(LyricsCache lyricsCache);
 

@@ -40,6 +40,7 @@ import com.eddyizm.tempus.util.LiveMediaResolver;
 import com.eddyizm.tempus.util.LiveMediaTracker;
 import com.eddyizm.tempus.util.MappingUtil;
 import com.eddyizm.tempus.util.NetworkUtil;
+import com.eddyizm.tempus.util.OfflineLyricsFetcher;
 import com.eddyizm.tempus.util.OpenSubsonicExtensionsUtil;
 import com.eddyizm.tempus.util.Preferences;
 import com.eddyizm.tempus.util.FavoriteRegistry;
@@ -186,28 +187,12 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
             onCachedLyricsChanged(cachedLyrics);
         }
 
-        if (NetworkUtil.isOffline() || media == null) {
+        if (media == null) {
             return;
         }
 
-        if (OpenSubsonicExtensionsUtil.isSongLyricsExtensionAvailable()) {
-            openRepository.getLyricsBySongId(media.getId()).observe(owner, lyricsList -> {
-                lyricsListLiveData.postValue(lyricsList);
-                lyricsLiveData.postValue(null);
-
-                if (shouldAutoDownloadLyrics() && hasStructuredLyrics(lyricsList)) {
-                    saveLyricsToCache(media, null, lyricsList);
-                }
-            });
-        } else {
-            songRepository.getSongLyrics(media).observe(owner, lyrics -> {
-                lyricsLiveData.postValue(lyrics);
-                lyricsListLiveData.postValue(null);
-
-                if (shouldAutoDownloadLyrics() && !TextUtils.isEmpty(lyrics)) {
-                    saveLyricsToCache(media, lyrics, null);
-                }
-            });
+        if (!NetworkUtil.isOffline()) {
+            OfflineLyricsFetcher.fetchAsync(getApplication().getApplicationContext(), media, null);
         }
     }
 
