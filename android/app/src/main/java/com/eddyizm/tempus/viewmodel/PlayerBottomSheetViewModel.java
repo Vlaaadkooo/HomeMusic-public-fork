@@ -12,6 +12,7 @@ import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.Observer;
+import androidx.media3.common.MediaItem;
 import androidx.media3.common.util.UnstableApi;
 
 import com.eddyizm.tempus.homemusic.HubTracks;
@@ -25,6 +26,7 @@ import com.eddyizm.tempus.repository.ArtistRepository;
 import com.eddyizm.tempus.repository.FavoriteRepository;
 import com.eddyizm.tempus.repository.LyricsRepository;
 import com.eddyizm.tempus.repository.OpenRepository;
+import com.eddyizm.tempus.repository.DownloadRepository;
 import com.eddyizm.tempus.repository.QueueRepository;
 import com.eddyizm.tempus.repository.SongRepository;
 import com.eddyizm.tempus.subsonic.models.AlbumID3;
@@ -34,6 +36,8 @@ import com.eddyizm.tempus.subsonic.models.LyricsList;
 import com.eddyizm.tempus.subsonic.models.PlayQueue;
 import com.eddyizm.tempus.util.Constants;
 import com.eddyizm.tempus.util.DownloadUtil;
+import com.eddyizm.tempus.util.LiveMediaResolver;
+import com.eddyizm.tempus.util.LiveMediaTracker;
 import com.eddyizm.tempus.util.MappingUtil;
 import com.eddyizm.tempus.util.NetworkUtil;
 import com.eddyizm.tempus.util.OpenSubsonicExtensionsUtil;
@@ -54,6 +58,7 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
     private final AlbumRepository albumRepository;
     private final ArtistRepository artistRepository;
     private final QueueRepository queueRepository;
+    private final DownloadRepository downloadRepository;
     private final FavoriteRepository favoriteRepository;
     private final OpenRepository openRepository;
     private final LyricsRepository lyricsRepository;
@@ -72,6 +77,7 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
     private boolean lyricsSyncState = true;
     private LiveData<LyricsCache> cachedLyricsSource;
     private String currentSongId;
+    private final LiveMediaTracker liveMediaTracker = new LiveMediaTracker();
     private final Observer<LyricsCache> cachedLyricsObserver = this::onCachedLyricsChanged;
 
 
@@ -82,6 +88,7 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
         albumRepository = new AlbumRepository();
         artistRepository = new ArtistRepository();
         queueRepository = new QueueRepository();
+        downloadRepository = new DownloadRepository();
         favoriteRepository = new FavoriteRepository();
         openRepository = new OpenRepository();
         lyricsRepository = new LyricsRepository();
@@ -219,6 +226,27 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
     }
 
     public void setLiveMedia(LifecycleOwner owner, String mediaType, String mediaId) {
+        setLiveMedia(owner, mediaType, mediaId, null);
+    }
+
+    public void setLiveMedia(LifecycleOwner owner, String mediaType, String mediaId, MediaItem mediaItem) {
+        // Resolve the best locally available representation first, so the track menu and other
+        // liveMedia consumers never keep showing the previous track when the server is unreachable.
+        java.util.List<Child> queue = null;
+        Download download = null;
+        if (!TextUtils.isEmpty(mediaId)) {
+            try {
+                queue = queueRepository.getMedia();
+            } catch (Exception ignored) {
+            }
+            try {
+                download = downloadRepository.getDownload(mediaId);
+            } catch (Exception ignored) {
+            }
+        }
+        Child local = LiveMediaResolver.resolveLocal(mediaType, mediaId, mediaItem, queue, download);
+
+        int generation = liveMediaTracker.beginTrack(mediaId, local);
         currentSongId = mediaId;
 
         if (!TextUtils.isEmpty(mediaId)) {
@@ -233,12 +261,24 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
         if (mediaType != null) {
             switch (mediaType) {
                 case Constants.MEDIA_TYPE_MUSIC:
-                    if (HubTracks.isHub(mediaId)) liveMedia.postValue(HubTracks.song(mediaId));
-                    else if (!TextUtils.isEmpty(mediaId)) songRepository.getSong(mediaId).observe(owner, song -> {
-                        if (java.util.Objects.equals(currentSongId, mediaId)) liveMedia.postValue(song);
-                    });
-                    else liveMedia.postValue(null);
-                    descriptionLiveData.postValue(null);
+                    if (HubTracks.isHub(mediaId)) {
+                        liveMedia.postValue(HubTracks.song(mediaId));
+                        descriptionLiveData.postValue(null);
+                    } else if (!TextUtils.isEmpty(mediaId)) {
+                        // Immediate local fallback; never leave the previous track in place.
+                        liveMedia.postValue(local);
+                        descriptionLiveData.postValue(null);
+                        if (!NetworkUtil.isOffline()) {
+                            songRepository.getSong(mediaId).observe(owner, song -> {
+                                if (liveMediaTracker.applyNetworkResult(generation, mediaId, song)) {
+                                    liveMedia.postValue(song);
+                                }
+                            });
+                        }
+                    } else {
+                        liveMedia.postValue(null);
+                        descriptionLiveData.postValue(null);
+                    }
                     break;
                 case Constants.MEDIA_TYPE_PODCAST:
                     liveMedia.postValue(null);
@@ -248,6 +288,10 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
                     break;
             }
         } else {
+            liveMedia.postValue(null);
+        }
+
+        if (TextUtils.isEmpty(mediaId)) {
             liveMedia.postValue(null);
         }
     }
