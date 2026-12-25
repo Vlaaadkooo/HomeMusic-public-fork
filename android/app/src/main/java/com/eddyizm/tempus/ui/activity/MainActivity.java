@@ -80,8 +80,11 @@ import com.google.common.util.concurrent.MoreExecutors;
 
 import java.lang.ref.WeakReference;
 import java.util.Collections;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.ExecutionException;
 
 @UnstableApi
@@ -91,6 +94,10 @@ public class MainActivity extends BaseActivity {
     // The probe whose answer is still wanted, identified by the request itself. A flag shared by
     // every probe cannot tell a held answer from a fresh one, since a held one arrives later.
     private LiveData<SubsonicResponse> outstandingProbe = null;
+
+    // Generation of the current parallel probe race; stale answers are ignored.
+    private volatile int probeGeneration = 0;
+    private Runnable probeDeadline = null;
 
     public ActivityMainBinding bind;
     private MainViewModel mainViewModel;
@@ -206,6 +213,11 @@ public class MainActivity extends BaseActivity {
     protected void onStop() {
         // Abandon the probe, since its answer would be applied on whatever network we come back to.
         outstandingProbe = null;
+        probeGeneration++;
+        if (probeDeadline != null) {
+            HomeMusic.main.removeCallbacks(probeDeadline);
+            probeDeadline = null;
+        }
         HomeMusic.onStop();
         super.onStop();
     }
@@ -652,10 +664,8 @@ public class MainActivity extends BaseActivity {
 
         boolean local = Preferences.isInUseServerAddressLocal();
         // A probe is deciding the address, and it falls back to a ping when none answers.
-        if (!local && outstandingProbe != null) return;
         if (!local && Preferences.isServerSwitchable()) {
-            ConnectionUtil.markPingIssued();
-            probeAlternate(0);
+            probeAll(force);
             return;
         }
 
@@ -713,54 +723,75 @@ public class MainActivity extends BaseActivity {
         }
     }
 
-    // Probed on a client of its own, so the app is never moved onto an address that has not
-    // answered. The alternates are tried in turn (LAN, then Tailscale); when none answers, the public
-    // address is asked. A probe that fails changes nothing.
-    private void probeAlternate(int index) {
-        List<String> alternates = Preferences.getAlternateServerAddresses();
-        if (index >= alternates.size()) {
-            // The window is stamped first, or a probe slower than the window sends this call into another probe.
-            Preferences.setServerSwitchableTimer();
-            pingServer(true);
-            return;
+    // Probe every candidate address (LAN, Tailscale, then the public one) in parallel. The first answer wins;
+    // the rest are ignored, and a common deadline bounds the whole attempt. A probe that fails changes nothing.
+    private void probeAll(boolean force) {
+        long check = HomeServerStatus.beginCheck(force);
+        if (check < 0) return;
+
+        ConnectionUtil.markPingIssued();
+
+        List<String> candidates = new ArrayList<>(Preferences.getAlternateServerAddresses());
+        String publicAddress = Preferences.getServer();
+        if (publicAddress != null && !publicAddress.isEmpty() && !candidates.contains(publicAddress)) {
+            candidates.add(publicAddress);
         }
-        // Not stamped here on purpose. The window outlives the activity and the probe does not, so
-        // stamping at send left a recreated activity unable to probe for fifteen seconds.
-        String probedAddress = alternates.get(index);
-        LiveData<SubsonicResponse> probe = mainViewModel.pingAddress(probedAddress);
-        outstandingProbe = probe;
 
-        probe.observe(this, subsonicResponse -> {
-            // A held answer is delivered after onStart has issued the next probe.
-            boolean isCurrentProbe = probe == outstandingProbe;
-            if (isCurrentProbe) outstandingProbe = null;
+        final int gen = ++probeGeneration;
+        final AtomicInteger remaining = new AtomicInteger(candidates.size());
+        final AtomicBoolean won = new AtomicBoolean(false);
 
-            // A server change moves the alternates, so a late answer would carry the wrong credentials.
-            if (!isCurrentProbe
-                    || subsonicResponse == null
-                    || !Preferences.getAlternateServerAddresses().contains(probedAddress)) {
-                ConnectionUtil.markPingAnswered();
-
-                // This alternate did not answer, so the next one is asked.
-                if (isCurrentProbe && subsonicResponse == null) {
-                    ConnectionUtil.markPingIssued();
-                    probeAlternate(index + 1);
+        for (String address : candidates) {
+            LiveData<SubsonicResponse> probe = mainViewModel.pingAddress(address);
+            probe.observe(this, response -> {
+                if (gen != probeGeneration) return;
+                if (won.get()) return;
+                if (response != null) {
+                    if (!won.compareAndSet(false, true)) return;
+                    // Cancel the common deadline.
+                    if (probeDeadline != null) {
+                        HomeMusic.main.removeCallbacks(probeDeadline);
+                        probeDeadline = null;
+                    }
+                    boolean switched = false;
+                    if (!address.equals(Preferences.getInUseServerAddress())) {
+                        Preferences.setInUseServerAddress(address);
+                        App.refreshSubsonicClient();
+                        switched = true;
+                    }
+                    ConnectionUtil.markPingAnswered();
+                    HomeServerStatus.onProbeAnswered(this);
+                    HomeMusic.onServerAnswered(this);
+                    if (switched) resetView();
+                    return;
                 }
-                return;
-            }
+                // This candidate did not answer.
+                if (remaining.decrementAndGet() <= 0 && !won.get()) {
+                    if (!won.compareAndSet(false, true)) return;
+                    if (probeDeadline != null) {
+                        HomeMusic.main.removeCallbacks(probeDeadline);
+                        probeDeadline = null;
+                    }
+                    ConnectionUtil.markPingAnswered();
+                    // No address switch on a failed probe.
+                    if (Preferences.isInUseServerAddressLocal()) {
+                        // Stay on the current address; report unreachable.
+                    }
+                    HomeServerStatus.onUnanswered(this, check);
+                }
+            });
+        }
 
-            Preferences.setInUseServerAddress(probedAddress);
-            App.refreshSubsonicClient();
-
-            // Released only once the client points at the new address, or a mapping waking in
-            // between reads the new address and the old client.
+        // Common deadline: if nothing answered in time, report unreachable.
+        probeDeadline = () -> {
+            if (gen != probeGeneration) return;
+            if (won.get()) return;
+            won.set(true);
+            probeGeneration++; // invalidate late answers
             ConnectionUtil.markPingAnswered();
-            HomeServerStatus.onProbeAnswered(this);
-
-            // The screens were built against the address just left, so they are built again. The
-            // old code did this on every switch, and this runs only when the probe succeeded.
-            resetView();
-        });
+            HomeServerStatus.onUnanswered(this, check);
+        };
+        HomeMusic.main.postDelayed(probeDeadline, HomeServerStatus.checkBudgetMs());
     }
 
     private void resetView() {

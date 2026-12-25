@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import java.io.IOException
 import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
@@ -29,6 +30,7 @@ import androidx.fragment.app.Fragment
 import androidx.media3.common.util.UnstableApi
 import com.eddyizm.tempus.R
 import com.eddyizm.tempus.databinding.FragmentHubBinding
+import com.eddyizm.tempus.subsonic.utils.CacheUtil
 import com.eddyizm.tempus.ui.activity.MainActivity
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.tabs.TabLayout
@@ -88,6 +90,7 @@ class HubFragment : Fragment() {
     private var currentRoute: String = "/search"
     private var syncingTabs = false
     private var lastUnauthorizedAt = 0L
+    private var connectGeneration = 0
     private var pageLoadedFrom: String?
         get() = HubWebHolder.loadedBase
         set(value) { HubWebHolder.loadedBase = value }
@@ -268,17 +271,34 @@ class HubFragment : Fragment() {
     /** Makes sure there is a Hub session, then shows [route] (loading the PWA if needed). */
     private fun connect(route: String, force: Boolean = false) {
         currentRoute = route
-        showError(null)
-        showProgress(true)
+        val gen = ++connectGeneration
+        // When the server is known to be unreachable (or there is no network / forced offline), show the error state
+        // right away instead of waiting for network timeouts.
+        if (HomeServerStatus.isForcedOffline() || !CacheUtil.isConnected() ||
+            HomeServerStatus.state == ServerCheckState.State.UNREACHABLE) {
+            showProgress(false)
+            showError(getString(R.string.homemusic_hub_unreachable))
+            return
+        }
+        // Keep an already loaded page instead of wiping it with an empty progress bar.
+        val showProgressNow = force || pageLoadedFrom == null
+        if (showProgressNow) {
+            showError(null)
+            showProgress(true)
+        }
         HomeMusic.io.execute {
             val result = runCatching {
                 if (force) HubClient.invalidate()
+                if (HomeServerStatus.isForcedOffline() || !CacheUtil.isConnected() ||
+                    HomeServerStatus.state == ServerCheckState.State.UNREACHABLE) {
+                    throw IOException(getString(R.string.homemusic_hub_unreachable))
+                }
                 val base = HubClient.baseUrl()
                 HubClient.ensureSession()
                 base
             }
             HomeMusic.main.post {
-                if (_bind == null) return@post
+                if (_bind == null || gen != connectGeneration) return@post
                 result.onSuccess { base -> load(base, route, force) }
                     .onFailure { e ->
                         showProgress(false)

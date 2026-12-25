@@ -23,7 +23,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * Whether the music server answers, kept apart from whether the phone has a network. A check is numbered by a
  * generation: an answer to an older one is dropped, and a check is not started while one is running.
  */
-internal class ServerCheckState {
+class ServerCheckState {
     enum class State { UNKNOWN, CHECKING, ONLINE, UNREACHABLE }
 
     @Volatile var state = State.UNKNOWN
@@ -193,6 +193,24 @@ object HomeServerStatus {
     fun isEffectiveOffline(): Boolean =
         HubConfig.isEnabled() && (isForcedOffline() || check.state == ServerCheckState.State.UNREACHABLE)
 
+    /** The server state as a plain value, for observers and tests. */
+    @JvmStatic
+    val state: ServerCheckState.State
+        get() = check.state
+
+    @JvmStatic
+    fun isChecking(): Boolean = check.state == ServerCheckState.State.CHECKING
+
+    @JvmStatic
+    fun isOnline(): Boolean = check.state == ServerCheckState.State.ONLINE
+
+    @JvmStatic
+    fun isUnreachable(): Boolean = check.state == ServerCheckState.State.UNREACHABLE
+
+    /** Overall budget of one server check, capped at 5 s; a larger user timeout never extends it. */
+    @JvmStatic
+    fun checkBudgetMs(): Long = checkTimeoutMs()
+
     /** The generation of a new check, or -1 when it is skipped (single-flight or a fresh answer). */
     @JvmStatic
     fun beginCheck(force: Boolean): Long =
@@ -341,8 +359,9 @@ object HomeServerStatus {
         activityRef = null
     }
 
-    /** Millisecond timeout of one check: a ping may take twice the user's timeout, plus a second. */
-    private fun checkTimeoutMs(): Long = Preferences.getNetworkPingTimeout() * 2000L + 1000L
+    /** Overall budget of one check: ~4 s by default, never more than 5 s even with a larger user timeout. */
+    private fun checkTimeoutMs(): Long =
+        (Preferences.getNetworkPingTimeout() * 1000L + 2000L).coerceAtMost(5000L).coerceAtLeast(3000L)
 
     private fun scheduleExpiry(delayMs: Long) {
         main.removeCallbacks(expire)

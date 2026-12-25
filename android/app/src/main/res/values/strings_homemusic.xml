@@ -24,7 +24,7 @@
     <string name="homemusic_offline_custom_bad">Введите целое число от 1 до %1$d</string>
     <string name="homemusic_open_settings">Настройки Хаба</string>
     <string name="homemusic_close">Закрыть</string>
-    <string name="homemusic_hub_unreachable">Не удалось открыть Хаб</string>
+    <string name="homemusic_hub_unreachable">Хаб недоступен: нет связи с сервером</string>
     <string name="homemusic_pick_files">Выберите файлы</string>
 
     <string name="homemusic_settings_title">HomeMusic</string>
