@@ -2,24 +2,29 @@ package com.eddyizm.tempus.ui.fragment;
 
 import android.annotation.SuppressLint;
 import android.content.ComponentName;
+import android.graphics.RenderEffect;
+import android.graphics.Shader;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
-import android.text.Layout;
+import android.os.SystemClock;
 import android.text.Spannable;
 import android.text.SpannableString;
-import android.text.TextPaint;
-import android.text.method.LinkMovementMethod;
-import android.text.style.ClickableSpan;
 import android.text.style.ForegroundColorSpan;
+import android.util.TypedValue;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
+import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.util.UnstableApi;
@@ -31,6 +36,7 @@ import com.eddyizm.tempus.databinding.InnerFragmentPlayerLyricsBinding;
 import com.eddyizm.tempus.service.MediaService;
 import com.eddyizm.tempus.subsonic.models.Line;
 import com.eddyizm.tempus.subsonic.models.LyricsList;
+import com.eddyizm.tempus.util.LyricsTimeline;
 import com.eddyizm.tempus.util.MusicUtil;
 import com.eddyizm.tempus.util.Preferences;
 import com.eddyizm.tempus.viewmodel.PlayerBottomSheetViewModel;
@@ -38,8 +44,8 @@ import com.google.common.util.concurrent.ListenableFuture;
 import com.google.android.material.button.MaterialButton;
 import com.google.common.util.concurrent.MoreExecutors;
 
+import java.util.ArrayList;
 import java.util.List;
-
 
 @OptIn(markerClass = UnstableApi.class)
 public class PlayerLyricsFragment extends Fragment {
@@ -51,36 +57,41 @@ public class PlayerLyricsFragment extends Fragment {
     private MediaBrowser mediaBrowser;
     private Handler syncLyricsHandler;
     private Runnable syncLyricsRunnable;
+
     private String currentLyrics;
     private LyricsList currentLyricsList;
-    private Integer lastLineIdx;
     private String currentDescription;
+
+    private final List<TextView> lineViews = new ArrayList<>();
+    private final List<Integer> lineStarts = new ArrayList<>();
+    private int activeIndex = -1;
+    private long manualPauseUntil = 0L;
 
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
         bind = InnerFragmentPlayerLyricsBinding.inflate(inflater, container, false);
-        View view = bind.getRoot();
-
         playerBottomSheetViewModel = new ViewModelProvider(requireActivity()).get(PlayerBottomSheetViewModel.class);
-
         initOverlay();
-
-        return view;
+        return bind.getRoot();
     }
 
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
-
         initPanelContent();
         observeDownloadState();
+        bind.nowPlayingSongLyricsSrollView.setOnTouchListener((v, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_DOWN || event.getAction() == MotionEvent.ACTION_MOVE) {
+                manualPauseUntil = SystemClock.elapsedRealtime() + 3000L;
+            }
+            return false;
+        });
     }
 
     @Override
     public void onStart() {
         super.onStart();
         initializeBrowser();
-
     }
 
     @Override
@@ -108,32 +119,30 @@ public class PlayerLyricsFragment extends Fragment {
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        releaseHandler();
+        lineViews.clear();
+        lineStarts.clear();
         bind = null;
         currentLyrics = null;
         currentLyricsList = null;
         currentDescription = null;
-        lastLineIdx = null;
     }
 
     private void initOverlay() {
-        bind.syncLyricsTapButton.setOnClickListener(view -> {
-            playerBottomSheetViewModel.changeSyncLyricsState();
-        });
-
+        bind.syncLyricsTapButton.setOnClickListener(view -> playerBottomSheetViewModel.changeSyncLyricsState());
         bind.downloadLyricsButton.setOnClickListener(view -> {
             boolean saved = playerBottomSheetViewModel.downloadCurrentLyrics();
             if (getContext() != null) {
-                Toast.makeText(
-                        requireContext(),
+                Toast.makeText(requireContext(),
                         saved ? R.string.player_lyrics_download_success : R.string.player_lyrics_download_failure,
-                        Toast.LENGTH_SHORT
-                ).show();
+                        Toast.LENGTH_SHORT).show();
             }
         });
     }
 
     private void initializeBrowser() {
-        mediaBrowserListenableFuture = new MediaBrowser.Builder(requireContext(), new SessionToken(requireContext(), new ComponentName(requireContext(), MediaService.class))).buildAsync();
+        mediaBrowserListenableFuture = new MediaBrowser.Builder(requireContext(),
+                new SessionToken(requireContext(), new ComponentName(requireContext(), MediaService.class))).buildAsync();
     }
 
     private void releaseHandler() {
@@ -141,6 +150,7 @@ public class PlayerLyricsFragment extends Fragment {
             syncLyricsHandler.removeCallbacks(syncLyricsRunnable);
             syncLyricsHandler = null;
         }
+        syncLyricsRunnable = null;
     }
 
     private void releaseBrowser() {
@@ -163,13 +173,11 @@ public class PlayerLyricsFragment extends Fragment {
             currentLyrics = lyrics;
             updatePanelContent();
         });
-
         playerBottomSheetViewModel.getLiveLyricsList().observe(getViewLifecycleOwner(), lyricsList -> {
             currentLyricsList = lyricsList;
-            lastLineIdx = null;
+            activeIndex = -1;
             updatePanelContent();
         });
-
         playerBottomSheetViewModel.getLiveDescription().observe(getViewLifecycleOwner(), description -> {
             currentDescription = description;
             updatePanelContent();
@@ -192,44 +200,211 @@ public class PlayerLyricsFragment extends Fragment {
     }
 
     private void updatePanelContent() {
-        if (bind == null) {
-            return;
-        }
-
+        if (bind == null) return;
         bind.nowPlayingSongLyricsSrollView.smoothScrollTo(0, 0);
+        activeIndex = -1;
 
         if (hasStructuredLyrics(currentLyricsList)) {
-            setSyncLyrics(currentLyricsList);
-            bind.nowPlayingSongLyricsTextView.setVisibility(View.VISIBLE);
+            buildLineViews(currentLyricsList);
+            bind.lyricsLinesContainer.setVisibility(View.VISIBLE);
+            bind.nowPlayingSongLyricsTextView.setVisibility(View.GONE);
             bind.emptyDescriptionImageView.setVisibility(View.GONE);
             bind.titleEmptyDescriptionLabel.setVisibility(View.GONE);
             bind.syncLyricsTapButton.setVisibility(View.VISIBLE);
             bind.downloadLyricsButton.setVisibility(View.VISIBLE);
             bind.downloadLyricsButton.setEnabled(true);
+            defineProgressHandler();
         } else if (hasText(currentLyrics)) {
+            bind.lyricsLinesContainer.removeAllViews();
+            lineViews.clear();
+            lineStarts.clear();
             bind.nowPlayingSongLyricsTextView.setText(MusicUtil.getReadableLyrics(currentLyrics));
             bind.nowPlayingSongLyricsTextView.setVisibility(View.VISIBLE);
+            bind.lyricsLinesContainer.setVisibility(View.GONE);
             bind.emptyDescriptionImageView.setVisibility(View.GONE);
             bind.titleEmptyDescriptionLabel.setVisibility(View.GONE);
             bind.syncLyricsTapButton.setVisibility(View.GONE);
             bind.downloadLyricsButton.setVisibility(View.VISIBLE);
             bind.downloadLyricsButton.setEnabled(true);
+            releaseHandler();
         } else if (hasText(currentDescription)) {
+            bind.lyricsLinesContainer.removeAllViews();
+            lineViews.clear();
+            lineStarts.clear();
             bind.nowPlayingSongLyricsTextView.setText(MusicUtil.getReadableLyrics(currentDescription));
             bind.nowPlayingSongLyricsTextView.setVisibility(View.VISIBLE);
+            bind.lyricsLinesContainer.setVisibility(View.GONE);
             bind.emptyDescriptionImageView.setVisibility(View.GONE);
             bind.titleEmptyDescriptionLabel.setVisibility(View.GONE);
             bind.syncLyricsTapButton.setVisibility(View.GONE);
             bind.downloadLyricsButton.setVisibility(View.GONE);
             bind.downloadLyricsButton.setEnabled(false);
+            releaseHandler();
         } else {
+            bind.lyricsLinesContainer.removeAllViews();
+            lineViews.clear();
+            lineStarts.clear();
             bind.nowPlayingSongLyricsTextView.setVisibility(View.GONE);
+            bind.lyricsLinesContainer.setVisibility(View.GONE);
             bind.emptyDescriptionImageView.setVisibility(View.VISIBLE);
             bind.titleEmptyDescriptionLabel.setVisibility(View.VISIBLE);
             bind.syncLyricsTapButton.setVisibility(View.GONE);
             bind.downloadLyricsButton.setVisibility(View.GONE);
             bind.downloadLyricsButton.setEnabled(false);
+            releaseHandler();
         }
+    }
+
+    private void buildLineViews(LyricsList lyricsList) {
+        bind.lyricsLinesContainer.removeAllViews();
+        lineViews.clear();
+        lineStarts.clear();
+        List<Line> lines = lyricsList.getStructuredLyrics().get(0).getLine();
+        if (lines == null) return;
+        int activeColor = resolveColor(android.R.attr.textColorPrimary, R.color.lyricsTextColor);
+        int inactiveColor = resolveColor(android.R.attr.textColorSecondary, R.color.shadowsLyricsTextColor);
+        for (int i = 0; i < lines.size(); i++) {
+            Line line = lines.get(i);
+            TextView tv = new TextView(requireContext());
+            tv.setText(line.getValue() == null ? "" : line.getValue().trim());
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+            tv.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+            tv.setPadding(0, 12, 0, 12);
+            tv.setTextColor(inactiveColor);
+            tv.setAlpha(0.55f);
+            final int idx = i;
+            final Integer start = line.getStart();
+            tv.setOnClickListener(v -> {
+                int seekTo = (start == null ? 0 : start) + 30;
+                if (com.eddyizm.tempus.lan.LanRemoteSession.isActive()) {
+                    com.eddyizm.tempus.lan.LanRemoteSession.command("seek", seekTo);
+                } else if (mediaBrowser != null) {
+                    mediaBrowser.seekTo(seekTo);
+                }
+            });
+            bind.lyricsLinesContainer.addView(tv);
+            lineViews.add(tv);
+            lineStarts.add(start == null ? 0 : start);
+        }
+    }
+
+    private void defineProgressHandler() {
+        releaseHandler();
+        if (!hasStructuredLyrics(currentLyricsList)) return;
+        if (!currentLyricsList.getStructuredLyrics().get(0).getSynced()) {
+            return;
+        }
+        syncLyricsHandler = new Handler();
+        syncLyricsRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (bind == null || syncLyricsHandler == null) return;
+                tickLyrics();
+                syncLyricsHandler.postDelayed(this, 250);
+            }
+        };
+        syncLyricsHandler.post(syncLyricsRunnable);
+    }
+
+    private void tickLyrics() {
+        if (bind == null || currentLyricsList == null || !hasStructuredLyrics(currentLyricsList)) return;
+        List<Line> lines = currentLyricsList.getStructuredLyrics().get(0).getLine();
+        if (lines == null || lines.isEmpty() || lineViews.isEmpty()) return;
+
+        long pos = getPosition();
+        int idx = LyricsTimeline.activeLineIndex(lines, pos);
+        if (idx < 0) idx = 0;
+        if (idx >= lineViews.size()) idx = lineViews.size() - 1;
+
+        if (idx != activeIndex) {
+            activeIndex = idx;
+            applyStyles(idx);
+            if (playerBottomSheetViewModel.getSyncLyricsState()
+                    && SystemClock.elapsedRealtime() > manualPauseUntil
+                    && idx >= 0) {
+                final int targetIdx = idx;
+                bind.lyricsLinesContainer.post(() -> scrollToLine(targetIdx));
+            }
+        }
+        applyFill(idx, pos);
+    }
+
+    private void applyStyles(int active) {
+        int activeColor = resolveColor(android.R.attr.textColorPrimary, R.color.lyricsTextColor);
+        int inactiveColor = resolveColor(android.R.attr.textColorSecondary, R.color.shadowsLyricsTextColor);
+        for (int i = 0; i < lineViews.size(); i++) {
+            TextView tv = lineViews.get(i);
+            boolean isActive = (i == active);
+            tv.animate().cancel();
+            if (isActive) {
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+                tv.setTextColor(activeColor);
+                tv.animate().alpha(1f).scaleX(1.05f).scaleY(1.05f).setDuration(380).start();
+            } else {
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+                tv.setTextColor(inactiveColor);
+                tv.animate().alpha(0.5f).scaleX(1f).scaleY(1f).setDuration(380).start();
+            }
+            // Blur far lines on API 31+.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                try {
+                    if (Math.abs(i - active) > 2) {
+                        tv.setRenderEffect(RenderEffect.createBlurEffect(6f, 6f, Shader.TileMode.CLAMP));
+                    } else {
+                        tv.setRenderEffect(null);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private void applyFill(int idx, long pos) {
+        if (idx < 0 || idx >= lineViews.size()) return;
+        List<Line> lines = currentLyricsList.getStructuredLyrics().get(0).getLine();
+        if (lines == null) return;
+        String text = lines.get(idx).getValue();
+        if (text == null) text = "";
+        text = text.trim();
+        TextView tv = lineViews.get(idx);
+        long start = lineStarts.get(idx);
+        long next = (idx + 1 < lineStarts.size()) ? lineStarts.get(idx + 1) : start + 5000L;
+        if (next <= start) next = start + 1000L;
+        double progress = (double) (pos - start) / (double) (next - start);
+        if (progress < 0) progress = 0;
+        if (progress > 1) progress = 1;
+        progress = progress * 0.92;
+
+        double[] cum = LyricsTimeline.sweepWeights(text);
+        double[] res = LyricsTimeline.sweepAt(cum, progress);
+        int lit = (int) res[0];
+        if (lit > text.length()) lit = text.length();
+
+        SpannableString spannable = new SpannableString(text);
+        int activeColor = resolveColor(android.R.attr.textColorPrimary, R.color.lyricsTextColor);
+        if (lit > 0) {
+            spannable.setSpan(new ForegroundColorSpan(activeColor), 0, lit, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        tv.setText(spannable);
+    }
+
+    private void scrollToLine(int idx) {
+        if (bind == null || idx < 0 || idx >= lineViews.size()) return;
+        TextView tv = lineViews.get(idx);
+        int top = tv.getTop();
+        int bottom = tv.getBottom();
+        int scroll = LyricsTimeline.scrollTarget(top, bottom, bind.nowPlayingSongLyricsSrollView.getHeight(), 0.28);
+        bind.nowPlayingSongLyricsSrollView.smoothScrollTo(0, scroll);
+    }
+
+    private long getPosition() {
+        if (com.eddyizm.tempus.lan.LanRemoteSession.isActive()) {
+            return com.eddyizm.tempus.lan.LanRemoteSession.current().positionAt(SystemClock.elapsedRealtime());
+        }
+        if (mediaBrowser != null) {
+            return mediaBrowser.getCurrentPosition();
+        }
+        return 0L;
     }
 
     private boolean hasText(String value) {
@@ -245,136 +420,15 @@ public class PlayerLyricsFragment extends Fragment {
                 && !lyricsList.getStructuredLyrics().get(0).getLine().isEmpty();
     }
 
-    @SuppressLint("DefaultLocale")
-    private void setSyncLyrics(LyricsList lyricsList) {
-        if (lyricsList.getStructuredLyrics() != null && !lyricsList.getStructuredLyrics().isEmpty() && lyricsList.getStructuredLyrics().get(0).getLine() != null) {
-            StringBuilder lyricsBuilder = new StringBuilder();
-            List<Line> lines = lyricsList.getStructuredLyrics().get(0).getLine();
-
-            if (lines != null) {
-                for (Line line : lines) {
-                    lyricsBuilder.append(line.getValue().trim()).append("\n\n");
-                }
+    private int resolveColor(int attr, int fallback) {
+        try {
+            TypedValue tv = new TypedValue();
+            if (requireContext().getTheme().resolveAttribute(attr, tv, true)) {
+                if (tv.resourceId != 0) return ContextCompat.getColor(requireContext(), tv.resourceId);
+                return tv.data;
             }
-
-            bind.nowPlayingSongLyricsTextView.setText(lyricsBuilder.toString());
+        } catch (Exception ignored) {
         }
-    }
-
-    private void defineProgressHandler() {
-        playerBottomSheetViewModel.getLiveLyricsList().observe(getViewLifecycleOwner(), lyricsList -> {
-            if (!hasStructuredLyrics(lyricsList)) {
-                releaseHandler();
-                return;
-            }
-
-            if (!lyricsList.getStructuredLyrics().get(0).getSynced()) {
-                releaseHandler();
-                return;
-            }
-
-            syncLyricsHandler = new Handler();
-            syncLyricsRunnable = () -> {
-                if (syncLyricsHandler != null) {
-                    if (bind != null) {
-                        displaySyncedLyrics();
-                    }
-
-                    syncLyricsHandler.postDelayed(syncLyricsRunnable, 250);
-                }
-            };
-
-            syncLyricsHandler.postDelayed(syncLyricsRunnable, 250);
-        });
-    }
-
-    private void displaySyncedLyrics() {
-        LyricsList lyricsList = playerBottomSheetViewModel.getLiveLyricsList().getValue();
-        int timestamp = (int) (com.eddyizm.tempus.lan.LanRemoteSession.isActive()
-                ? com.eddyizm.tempus.lan.LanRemoteSession.current().positionAt(android.os.SystemClock.elapsedRealtime())
-                : mediaBrowser != null ? mediaBrowser.getCurrentPosition() : 0);
-
-        if (hasStructuredLyrics(lyricsList)) {
-            List<Line> lines = lyricsList.getStructuredLyrics().get(0).getLine();
-            if (lines == null || lines.isEmpty()) {
-                return;
-            }
-
-            int curIdx = 0;
-            for (int i = 0; i < lines.size(); i++) {
-                Integer start = lines.get(i).getStart();
-                if (start != null && start > timestamp) {
-                    break;
-                }
-                curIdx = i;
-            }
-
-            // Only update if the highlighted line has changed
-            if (lastLineIdx != null && curIdx == lastLineIdx) {
-                return;
-            }
-            lastLineIdx = curIdx;
-
-            StringBuilder lyricsBuilder = new StringBuilder();
-            for (Line line : lines) {
-                lyricsBuilder.append(line.getValue().trim()).append("\n\n");
-            }
-            String lyrics = lyricsBuilder.toString();
-            Spannable spannableString = new SpannableString(lyrics);
-
-            // Make each line clickable for navigation and highlight the current one
-            int offset = 0;
-            int highlightStart = -1;
-            for (int i = 0; i < lines.size(); ++i) {
-                boolean highlight = i == curIdx;
-                if (highlight) highlightStart = offset;
-
-                int len = lines.get(i).getValue().length() + 2;
-                final int lineStart = lines.get(i).getStart();
-                spannableString.setSpan(new ClickableSpan() {
-                    @Override
-                    public void onClick(@NonNull View view) {
-                        // Seeking to 1ms after the actual start prevents scrolling / highlighting artifacts
-                        if (com.eddyizm.tempus.lan.LanRemoteSession.isActive()) com.eddyizm.tempus.lan.LanRemoteSession.command("seek", lineStart + 1);
-                        else if (mediaBrowser != null) mediaBrowser.seekTo(lineStart + 1);
-                    }
-
-                    @Override
-                    public void updateDrawState(@NonNull TextPaint ds) {
-                        super.updateDrawState(ds);
-                        ds.setUnderlineText(false);
-                        if (highlight) {
-                            ds.setColor(requireContext().getResources().getColor(R.color.lyricsTextColor, null));
-                        } else {
-                            ds.setColor(requireContext().getResources().getColor(R.color.shadowsLyricsTextColor, null));
-                        }
-                    }
-                }, offset, offset + len, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-                offset += len;
-            }
-
-            bind.nowPlayingSongLyricsTextView.setMovementMethod(LinkMovementMethod.getInstance());
-            bind.nowPlayingSongLyricsTextView.setText(spannableString);
-
-            // Scroll to the highlighted line, but only if there is one
-            if (highlightStart >= 0 && playerBottomSheetViewModel.getSyncLyricsState()) {
-                bind.nowPlayingSongLyricsSrollView.smoothScrollTo(0, getScroll(highlightStart));
-            }
-        }
-    }
-
-    private int getScroll(int startIndex) {
-        Layout layout = bind.nowPlayingSongLyricsTextView.getLayout();
-        if (layout == null) return 0;
-
-        int line = layout.getLineForOffset(startIndex);
-        int lineTop = layout.getLineTop(line);
-        int lineBottom = layout.getLineBottom(line);
-        int lineCenter = (lineTop + lineBottom) / 2;
-
-        int scrollViewHeight = bind.nowPlayingSongLyricsSrollView.getHeight();
-        int scroll = lineCenter - scrollViewHeight / 2;
-
-        return Math.max(scroll, 0);
+        return ContextCompat.getColor(requireContext(), fallback);
     }
 }
