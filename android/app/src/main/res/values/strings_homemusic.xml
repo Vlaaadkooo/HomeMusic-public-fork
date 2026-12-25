@@ -314,6 +314,10 @@
     <string name="homemusic_player_download">Скачать</string>
     <string name="homemusic_player_wave_banner_title">Моя волна по треку</string>
     <string name="homemusic_player_wave_banner_track">▶ %1$s</string>
+    <string name="homemusic_player_wave_banner_offline_title">Волна по треку недоступна</string>
+    <string name="homemusic_player_wave_banner_offline_forced">Вы в оффлайн-режиме</string>
+    <string name="homemusic_player_wave_banner_offline_no_network">Нет подключения к интернету</string>
+    <string name="homemusic_player_wave_banner_offline_server">Сервер недоступен</string>
     <string name="homemusic_player_downloaded">Скачано на телефон</string>
     <string name="homemusic_player_like">Нравится</string>
     <string name="homemusic_wave_starting">Собираем волну…</string>

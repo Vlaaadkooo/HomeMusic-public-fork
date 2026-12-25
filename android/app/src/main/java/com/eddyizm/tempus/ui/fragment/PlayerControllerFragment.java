@@ -79,6 +79,9 @@ import com.eddyizm.tempus.homemusic.HubSmart;
 import com.eddyizm.tempus.homemusic.HubTracks;
 import com.eddyizm.tempus.homemusic.HubWave;
 import com.eddyizm.tempus.homemusic.HomeOffline;
+import com.eddyizm.tempus.homemusic.HomeServerStatus;
+import com.eddyizm.tempus.homemusic.WaveBanner;
+import com.eddyizm.tempus.subsonic.utils.CacheUtil;
 import com.eddyizm.tempus.homemusic.PlayerSkinColors;
 import com.eddyizm.tempus.homemusic.WaveOrigin;
 import com.eddyizm.tempus.homemusic.WaveSession;
@@ -481,25 +484,42 @@ public class PlayerControllerFragment extends Fragment {
 
     private void updateYandexBanner(@Nullable Child media) {
         if (yandexPlayerContextBanner == null) return;
-        boolean show = media != null
-                && HubConfig.isEnabled()
-                && !HomeOffline.offlineNow()
-                && HubDislikes.applies(media)
-                && HubWave.seedOf(media) != null;
-        if (show) {
-            String contextLabel = resolveYandexContextLabel(media);
-            String line1 = !TextUtils.isEmpty(contextLabel)
-                    ? contextLabel
-                    : getString(R.string.homemusic_player_wave_banner_title);
-            if (yandexPlayerBannerLine1 != null) setTextIfChanged(yandexPlayerBannerLine1, line1);
-            String trackTitle = media.getTitle() != null ? media.getTitle() : "";
-            if (yandexPlayerBannerLine2 != null) {
-                setTextIfChanged(yandexPlayerBannerLine2,
-                        getString(R.string.homemusic_player_wave_banner_track, trackTitle));
+        WaveBanner.State state = WaveBanner.state(
+                HubConfig.isEnabled(),
+                media != null,
+                media != null && HubDislikes.applies(media),
+                media != null && HubWave.seedOf(media) != null,
+                HomeServerStatus.isForcedOffline(),
+                CacheUtil.isConnected(),
+                HomeServerStatus.isEffectiveOffline());
+        if (state.getVisible()) {
+            if (state.getReason() == WaveBanner.Reason.ONLINE) {
+                String contextLabel = resolveYandexContextLabel(media);
+                String line1 = !TextUtils.isEmpty(contextLabel)
+                        ? contextLabel
+                        : getString(R.string.homemusic_player_wave_banner_title);
+                if (yandexPlayerBannerLine1 != null) setTextIfChanged(yandexPlayerBannerLine1, line1);
+                String trackTitle = media.getTitle() != null ? media.getTitle() : "";
+                if (yandexPlayerBannerLine2 != null) {
+                    setTextIfChanged(yandexPlayerBannerLine2,
+                            getString(R.string.homemusic_player_wave_banner_track, trackTitle));
+                }
+            } else {
+                if (yandexPlayerBannerLine1 != null) setTextIfChanged(yandexPlayerBannerLine1,
+                        getString(R.string.homemusic_player_wave_banner_offline_title));
+                String line2;
+                if (state.getReason() == WaveBanner.Reason.FORCED_OFFLINE) {
+                    line2 = getString(R.string.homemusic_player_wave_banner_offline_forced);
+                } else if (state.getReason() == WaveBanner.Reason.NO_NETWORK) {
+                    line2 = getString(R.string.homemusic_player_wave_banner_offline_no_network);
+                } else {
+                    line2 = getString(R.string.homemusic_player_wave_banner_offline_server);
+                }
+                if (yandexPlayerBannerLine2 != null) setTextIfChanged(yandexPlayerBannerLine2, line2);
             }
-            yandexPlayerContextBanner.setEnabled(true);
+            yandexPlayerContextBanner.setEnabled(state.getClickable());
         }
-        yandexPlayerContextBanner.setVisibility(show ? View.VISIBLE : View.GONE);
+        yandexPlayerContextBanner.setVisibility(state.getVisible() ? View.VISIBLE : View.GONE);
     }
 
     private void updateYandexRepeatTint(int repeatMode) {
