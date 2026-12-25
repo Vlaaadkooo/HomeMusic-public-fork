@@ -213,10 +213,22 @@ public class PlayerControllerFragment extends Fragment {
         super.onStart();
         initializeBrowser();
         bindMediaController();
+        HomeServerStatus.addStateListener(serverStateListener);
+    }
+
+    private final Runnable serverStateListener = () -> {
+        if (getView() == null) return;
+        updateYandexBanner(playerBottomSheetViewModel != null ? playerBottomSheetViewModel.getLiveMedia().getValue() : null);
+    };
+
+    private void onServerStateChanged() {
+        if (getView() == null) return;
+        updateYandexBanner(playerBottomSheetViewModel != null ? playerBottomSheetViewModel.getLiveMedia().getValue() : null);
     }
 
     @Override
     public void onStop() {
+        HomeServerStatus.removeStateListener(serverStateListener);
         releaseBrowser();
         super.onStop();
     }
