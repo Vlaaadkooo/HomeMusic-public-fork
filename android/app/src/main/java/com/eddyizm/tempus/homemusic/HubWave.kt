@@ -3,6 +3,7 @@ package com.eddyizm.tempus.homemusic
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
+import android.widget.TextView
 import android.widget.Toast
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -12,6 +13,7 @@ import com.eddyizm.tempus.R
 import com.eddyizm.tempus.lan.LanRemoteSession
 import com.eddyizm.tempus.service.MediaManager
 import com.eddyizm.tempus.service.QueuePreloader
+import com.eddyizm.tempus.homemusic.HomeServerStatus
 import com.eddyizm.tempus.subsonic.models.Child
 import com.eddyizm.tempus.subsonic.utils.CacheUtil
 import com.eddyizm.tempus.ui.activity.MainActivity
@@ -134,7 +136,33 @@ object HubWave {
             row.visibility = View.GONE
             return
         }
+        val forcedOffline = HomeServerStatus.isForcedOffline()
+        val connected = CacheUtil.isConnected()
+        val effectiveOffline = HomeServerStatus.isEffectiveOffline()
+        val offline = forcedOffline || !connected || effectiveOffline
         row.visibility = View.VISIBLE
+        if (offline) {
+            if (row is TextView) {
+                val reasonRes = when {
+                    forcedOffline -> R.string.homemusic_player_wave_banner_offline_forced
+                    !connected -> R.string.homemusic_player_wave_banner_offline_no_network
+                    else -> R.string.homemusic_player_wave_banner_offline_server
+                }
+                row.text = row.context.getString(R.string.homemusic_player_wave_banner_offline_title) + " — " +
+                    row.context.getString(reasonRes)
+            }
+            row.setOnClickListener(null)
+            row.isClickable = false
+            row.alpha = 0.6f
+            return
+        }
+        if (row is TextView) {
+            row.text = row.context.getString(
+                if (artist) R.string.homemusic_wave_by_artist else R.string.homemusic_wave_by_track
+            )
+        }
+        row.isClickable = true
+        row.alpha = 1f
         row.setOnClickListener {
             val activity = HubDislikes.activityOf(it.context)
             dismiss.run()

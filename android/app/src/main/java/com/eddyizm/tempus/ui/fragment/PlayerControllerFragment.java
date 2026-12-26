@@ -221,11 +221,6 @@ public class PlayerControllerFragment extends Fragment {
         updateYandexBanner(playerBottomSheetViewModel != null ? playerBottomSheetViewModel.getLiveMedia().getValue() : null);
     };
 
-    private void onServerStateChanged() {
-        if (getView() == null) return;
-        updateYandexBanner(playerBottomSheetViewModel != null ? playerBottomSheetViewModel.getLiveMedia().getValue() : null);
-    }
-
     @Override
     public void onStop() {
         HomeServerStatus.removeStateListener(serverStateListener);
