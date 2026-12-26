@@ -68,6 +68,7 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
     public static final int LYRICS_STATUS_FOUND = 2;
     public static final int LYRICS_STATUS_NOT_FOUND = 3;
     public static final int LYRICS_STATUS_OFFLINE = 4;
+    public static final int LYRICS_STATUS_ERROR = 5;
 
     private final MutableLiveData<String> lyricsLiveData = new MutableLiveData<>(null);
     private final MutableLiveData<LyricsList> lyricsListLiveData = new MutableLiveData<>(null);
@@ -85,6 +86,7 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
     private boolean lyricsSyncState = true;
     private LiveData<LyricsCache> cachedLyricsSource;
     private String currentSongId;
+    private int lyricsGeneration = 0;
     private final LiveMediaTracker liveMediaTracker = new LiveMediaTracker();
     private final Observer<LyricsCache> cachedLyricsObserver = this::onCachedLyricsChanged;
 
@@ -173,13 +175,6 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
     }
 
     public void refreshMediaInfo(LifecycleOwner owner, Child media) {
-        lyricsLiveData.postValue(null);
-        lyricsListLiveData.postValue(null);
-        lyricsCachedLiveData.postValue(false);
-        lyricsStatusLiveData.postValue(LYRICS_STATUS_SEARCHING);
-
-        clearCachedLyricsObserver();
-
         String songId = media != null ? media.getId() : currentSongId;
 
         if (TextUtils.isEmpty(songId) || owner == null) {
@@ -187,7 +182,20 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
             return;
         }
 
+        // Idempotency: do not reset already found lyrics for the same track.
+        if (songId.equals(currentSongId) && lyricsLiveData.getValue() != null) {
+            return;
+        }
+
+        lyricsLiveData.postValue(null);
+        lyricsListLiveData.postValue(null);
+        lyricsCachedLiveData.postValue(false);
+        lyricsStatusLiveData.postValue(LYRICS_STATUS_SEARCHING);
+
+        clearCachedLyricsObserver();
+
         currentSongId = songId;
+        final int generation = ++lyricsGeneration;
 
         observeCachedLyrics(owner, songId);
 
@@ -208,14 +216,17 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
         }
 
         final String finalSongId = songId;
-        OfflineLyricsFetcher.fetchAsync(getApplication().getApplicationContext(), media, null, () -> {
+        OfflineLyricsFetcher.fetchAsync(getApplication().getApplicationContext(), media, null, (OfflineLyricsFetcher.FetchCallback) result -> {
+            if (generation != lyricsGeneration) return;
             if (!finalSongId.equals(currentSongId)) return;
-            LyricsCache result = lyricsRepository.getLyrics(finalSongId);
-            if (result != null && hasLyricsCache(result)) {
-                onCachedLyricsChanged(result);
+            LyricsCache found = lyricsRepository.getLyrics(finalSongId);
+            if (found != null && hasLyricsCache(found)) {
+                onCachedLyricsChanged(found);
                 lyricsStatusLiveData.postValue(LYRICS_STATUS_FOUND);
-            } else if (Preferences.isForcedOfflineActive() || !NetworkUtil.hasInternet()) {
+            } else if (result == OfflineLyricsFetcher.FetchResult.OFFLINE || Preferences.isForcedOfflineActive() || !NetworkUtil.hasInternet()) {
                 lyricsStatusLiveData.postValue(LYRICS_STATUS_OFFLINE);
+            } else if (result == OfflineLyricsFetcher.FetchResult.ERROR) {
+                lyricsStatusLiveData.postValue(LYRICS_STATUS_ERROR);
             } else {
                 lyricsStatusLiveData.postValue(LYRICS_STATUS_NOT_FOUND);
             }
@@ -287,6 +298,9 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
                             songRepository.getSong(mediaId).observe(owner, song -> {
                                 if (liveMediaTracker.applyNetworkResult(generation, mediaId, song)) {
                                     liveMedia.postValue(song);
+                                    if (song != null && !TextUtils.isEmpty(song.getTitle()) && !TextUtils.isEmpty(song.getArtist())) {
+                                        refreshMediaInfo(owner, song);
+                                    }
                                 }
                             });
                         }

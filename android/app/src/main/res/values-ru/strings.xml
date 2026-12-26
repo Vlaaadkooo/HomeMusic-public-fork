@@ -105,6 +105,7 @@
     <string name="description_empty_title">Нет текста песни</string>
     <string name="player_lyrics_searching">Ищу текст песни…</string>
     <string name="player_lyrics_not_found">Текст песни не найден</string>
+    <string name="player_lyrics_error">Не удалось загрузить текст. Проверьте соединение и повторите.</string>
     <string name="player_lyrics_offline">Текст недоступен без сети или в офлайне</string>
     <string name="player_lyrics_retry">Повторить поиск</string>
     <string name="disc_titlefull">Диск %1$s - %2$s</string>

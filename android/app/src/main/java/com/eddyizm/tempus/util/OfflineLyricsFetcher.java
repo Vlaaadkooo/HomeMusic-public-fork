@@ -72,37 +72,55 @@ public final class OfflineLyricsFetcher {
 
     /** Pure decision helper: may we try the public LRCLIB API? */
     public static boolean canUseLrclib(boolean forcedOffline, boolean hasInternet, boolean hub) {
-        return !forcedOffline && !hub && hasInternet;
+        return canUseLrclib(forcedOffline, hasInternet, hub, !hub);
     }
 
+    /** Pure decision helper: may we try the public LRCLIB API for a track with known metadata? */
+    public static boolean canUseLrclib(boolean forcedOffline, boolean hasInternet, boolean hub, boolean hasMetadata) {
+        if (forcedOffline || !hasInternet) return false;
+        if (hub && !hasMetadata) return false;
+        return true;
+    }
+
+    public enum FetchResult { FOUND, NOT_FOUND, ERROR, OFFLINE }
+
     public static void fetchAsync(@Nullable Context context, @Nullable Child song, @Nullable Uri localUri) {
-        fetchAsync(context, song, localUri, null);
+        fetchAsync(context, song, localUri, (FetchCallback) null);
     }
 
     public static void fetchAsync(@Nullable Context context, @Nullable Child song, @Nullable Uri localUri, @Nullable Runnable onComplete) {
-        if (context == null || song == null || isEmpty(song.getId())) {
+        fetchAsync(context, song, localUri, (FetchCallback) (result -> {
             if (onComplete != null) onComplete.run();
+        }));
+    }
+
+    public static void fetchAsync(@Nullable Context context, @Nullable Child song, @Nullable Uri localUri, @Nullable FetchCallback onComplete) {
+        if (context == null || song == null || isEmpty(song.getId())) {
+            if (onComplete != null) onComplete.onComplete(FetchResult.NOT_FOUND);
             return;
         }
         String songId = song.getId();
-        if (!PENDING.add(songId)) {
-            // Already in progress: do not run callback now; the in-flight fetch will finish on its own.
-            return;
-        }
+        // Do not drop a later request that carries better metadata: always schedule it.
         Context appContext = appContext(context);
         EXECUTOR.execute(() -> {
+            FetchResult result = FetchResult.NOT_FOUND;
             try {
-                fetchSync(appContext, songId, song, localUri, null);
+                result = fetchSync(appContext, songId, song, localUri, null);
+            } catch (Exception e) {
+                result = FetchResult.ERROR;
             } finally {
-                PENDING.remove(songId);
                 if (onComplete != null) {
                     try {
-                        onComplete.run();
+                        onComplete.onComplete(result);
                     } catch (Exception ignored) {
                     }
                 }
             }
         });
+    }
+
+    public interface FetchCallback {
+        void onComplete(FetchResult result);
     }
 
     public static void fetchAsync(@Nullable Context context, @Nullable String songId, @Nullable File localFile) {
@@ -114,15 +132,11 @@ public final class OfflineLyricsFetcher {
             if (onComplete != null) onComplete.run();
             return;
         }
-        if (!PENDING.add(songId)) {
-            return;
-        }
         Context appContext = appContext(context);
         EXECUTOR.execute(() -> {
             try {
                 fetchSync(appContext, songId, null, null, localFile);
             } finally {
-                PENDING.remove(songId);
                 if (onComplete != null) {
                     try {
                         onComplete.run();
@@ -133,11 +147,12 @@ public final class OfflineLyricsFetcher {
         });
     }
 
-    private static void fetchSync(Context context,
+    static FetchResult fetchSync(Context context,
                                   String songId,
                                   @Nullable Child knownSong,
                                   @Nullable Uri localUri,
                                   @Nullable File localFile) {
+        boolean[] networkError = {false};
         try {
             AppDatabase database = AppDatabase.getInstance();
             LyricsCache existing = database.lyricsDao().getOne(songId);
@@ -156,7 +171,7 @@ public final class OfflineLyricsFetcher {
                             Thread.sleep(25);
                         } catch (InterruptedException e) {
                             Thread.currentThread().interrupt();
-                            return;
+                            return FetchResult.ERROR;
                         }
                         download = database.downloadDao().getOne(songId);
                     }
@@ -178,7 +193,7 @@ public final class OfflineLyricsFetcher {
 
             if (hasLyrics(existing)) {
                 OfflinePackageStore.writeSync(context, songId);
-                return;
+                return FetchResult.FOUND;
             }
 
             if (song == null) {
@@ -188,7 +203,7 @@ public final class OfflineLyricsFetcher {
                         Thread.sleep(25);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
-                        return;
+                        return FetchResult.ERROR;
                     }
                     download = database.downloadDao().getOne(songId);
                 }
@@ -200,18 +215,20 @@ public final class OfflineLyricsFetcher {
             boolean hub = HubTracks.isHub(songId);
             boolean local = (localUri != null || localFile != null);
 
+            boolean hasMetadata = song != null && !isEmpty(song.getTitle()) && !isEmpty(song.getArtist());
+
             // b) OpenSubsonic / legacy server lyrics (online server required).
-            if (payload == null && !forcedOffline && !hub && !local && !NetworkUtil.isOffline()) {
-                payload = fetchFromServer(songId, song);
+            if (payload == null && !forcedOffline && !hub && !local && !NetworkUtil.isOffline() && OfflineLyricsFetcher.canFetchFromServer(forcedOffline, NetworkUtil.isOffline(), hub, local)) {
+                payload = fetchFromServer(songId, song, networkError);
             }
 
-            // c) LRCLIB public API (internet required; allowed when server is down).
-            if (payload == null && !forcedOffline && !hub && NetworkUtil.hasInternet()) {
+            // c) LRCLIB public API (internet required; allowed for hub tracks with metadata).
+            if (payload == null && !forcedOffline && NetworkUtil.hasInternet() && canUseLrclib(forcedOffline, NetworkUtil.hasInternet(), hub, hasMetadata)) {
                 String artist = song != null ? song.getArtist() : null;
                 String title = song != null ? song.getTitle() : null;
                 String album = song != null ? song.getAlbum() : null;
                 Integer duration = song != null ? song.getDuration() : null;
-                payload = fetchFromLrclib(artist, title, album, duration);
+                payload = fetchFromLrclib(artist, title, album, duration, networkError);
             }
 
             // d) Embedded tags for local files.
@@ -230,14 +247,23 @@ public final class OfflineLyricsFetcher {
             if (payload != null) {
                 LyricsCache cache = buildCache(songId, song, payload, System.currentTimeMillis());
                 storeAndWritePackage(context, database, cache);
+                return FetchResult.FOUND;
             }
+            if (forcedOffline || !NetworkUtil.hasInternet()) {
+                return FetchResult.OFFLINE;
+            }
+            if (networkError[0]) {
+                return FetchResult.ERROR;
+            }
+            return FetchResult.NOT_FOUND;
         } catch (Exception e) {
             Log.w(TAG, "Failed to fetch lyrics for " + songId, e);
+            return FetchResult.ERROR;
         }
     }
 
     @Nullable
-    private static LyricsPayload fetchFromServer(String songId, @Nullable Child song) {
+    private static LyricsPayload fetchFromServer(String songId, @Nullable Child song, boolean[] errorFlag) {
         try {
             Subsonic client = App.getSubsonicClientInstance(false);
             if (client == null) return null;
@@ -269,12 +295,18 @@ public final class OfflineLyricsFetcher {
             }
         } catch (Exception e) {
             Log.d(TAG, "Lyrics request failed for " + songId, e);
+            if (errorFlag != null) errorFlag[0] = true;
         }
         return null;
     }
 
     @Nullable
     private static LyricsPayload fetchFromLrclib(String artist, String title, String album, Integer durationSeconds) {
+        return fetchFromLrclib(artist, title, album, durationSeconds, null);
+    }
+
+    @Nullable
+    private static LyricsPayload fetchFromLrclib(String artist, String title, String album, Integer durationSeconds, boolean[] errorFlag) {
         if (isEmpty(title)) return null;
         try {
             StringBuilder url = new StringBuilder("https://lrclib.net/api/search?");
@@ -288,8 +320,10 @@ public final class OfflineLyricsFetcher {
             conn.setConnectTimeout(4000);
             conn.setReadTimeout(4000);
             conn.setRequestProperty("User-Agent", "HomeMusic/1.0");
-            if (conn.getResponseCode() != 200) {
+            int code = conn.getResponseCode();
+            if (code != 200) {
                 conn.disconnect();
+                if (code != 404 && errorFlag != null) errorFlag[0] = true;
                 return null;
             }
             BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
@@ -302,6 +336,34 @@ public final class OfflineLyricsFetcher {
             LrclibTrack[] arr = GSON.fromJson(sb.toString(), LrclibTrack[].class);
             List<LrclibTrack> candidates = (arr == null) ? null : Arrays.asList(arr);
             LrclibTrack chosen = chooseBest(candidates, title, artist, album, durationSeconds);
+            if (chosen == null && !isEmpty(artist)) {
+                // Soft fallback: retry with title only, merging candidates.
+                try {
+                    String fallbackUrl = "https://lrclib.net/api/search?track_name=" + URLEncoder.encode(title, "UTF-8");
+                    HttpURLConnection c2 = (HttpURLConnection) new URL(fallbackUrl).openConnection();
+                    c2.setRequestMethod("GET");
+                    c2.setConnectTimeout(4000);
+                    c2.setReadTimeout(4000);
+                    c2.setRequestProperty("User-Agent", "HomeMusic/1.0");
+                    if (c2.getResponseCode() == 200) {
+                        BufferedReader r2 = new BufferedReader(new InputStreamReader(c2.getInputStream(), StandardCharsets.UTF_8));
+                        StringBuilder sb2 = new StringBuilder();
+                        String ln;
+                        while ((ln = r2.readLine()) != null) sb2.append(ln).append('\n');
+                        r2.close();
+                        LrclibTrack[] arr2 = GSON.fromJson(sb2.toString(), LrclibTrack[].class);
+                        if (arr2 != null) {
+                            List<LrclibTrack> merged = new ArrayList<>();
+                            if (candidates != null) merged.addAll(candidates);
+                            merged.addAll(Arrays.asList(arr2));
+                            chosen = chooseBest(merged, title, artist, album, durationSeconds);
+                        }
+                    }
+                    c2.disconnect();
+                } catch (Exception e) {
+                    if (errorFlag != null) errorFlag[0] = true;
+                }
+            }
             if (chosen == null) return null;
             if (chosen.instrumental && !hasText(chosen.syncedLyrics) && !hasText(chosen.plainLyrics)) {
                 return null;
@@ -319,6 +381,7 @@ public final class OfflineLyricsFetcher {
             return null;
         } catch (Exception e) {
             Log.d(TAG, "LRCLIB request failed", e);
+            if (errorFlag != null) errorFlag[0] = true;
             return null;
         }
     }

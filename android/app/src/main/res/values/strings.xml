@@ -106,6 +106,7 @@
     <string name="description_empty_title">No lyrics available</string>
     <string name="player_lyrics_searching">Searching for lyrics…</string>
     <string name="player_lyrics_not_found">Lyrics not found</string>
+    <string name="player_lyrics_error">Couldn\'t load lyrics. Check your connection and retry.</string>
     <string name="player_lyrics_offline">Lyrics unavailable offline or without network</string>
     <string name="player_lyrics_retry">Retry search</string>
     <string name="disc_titlefull">Disc %1$s - %2$s</string>

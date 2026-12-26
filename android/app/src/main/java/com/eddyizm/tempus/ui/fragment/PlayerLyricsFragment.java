@@ -216,6 +216,7 @@ public class PlayerLyricsFragment extends Fragment {
 
         if (hasStructuredLyrics(currentLyricsList)) {
             buildLineViews(currentLyricsList);
+            bind.nowPlayingSongLyricsSrollView.setVisibility(View.VISIBLE);
             bind.lyricsLinesContainer.setVisibility(View.VISIBLE);
             bind.nowPlayingSongLyricsTextView.setVisibility(View.GONE);
             bind.emptyDescriptionImageView.setVisibility(View.GONE);
@@ -230,6 +231,7 @@ public class PlayerLyricsFragment extends Fragment {
             bind.lyricsLinesContainer.removeAllViews();
             lineViews.clear();
             lineStarts.clear();
+            bind.nowPlayingSongLyricsSrollView.setVisibility(View.GONE);
             bind.nowPlayingSongLyricsTextView.setText(MusicUtil.getReadableLyrics(currentLyrics));
             bind.nowPlayingSongLyricsTextView.setVisibility(View.VISIBLE);
             bind.lyricsLinesContainer.setVisibility(View.GONE);
@@ -245,6 +247,7 @@ public class PlayerLyricsFragment extends Fragment {
             bind.lyricsLinesContainer.removeAllViews();
             lineViews.clear();
             lineStarts.clear();
+            bind.nowPlayingSongLyricsSrollView.setVisibility(View.GONE);
             bind.nowPlayingSongLyricsTextView.setText(MusicUtil.getReadableLyrics(currentDescription));
             bind.nowPlayingSongLyricsTextView.setVisibility(View.VISIBLE);
             bind.lyricsLinesContainer.setVisibility(View.GONE);
@@ -258,6 +261,7 @@ public class PlayerLyricsFragment extends Fragment {
             bind.lyricsLinesContainer.removeAllViews();
             lineViews.clear();
             lineStarts.clear();
+            bind.nowPlayingSongLyricsSrollView.setVisibility(View.GONE);
             bind.nowPlayingSongLyricsTextView.setVisibility(View.GONE);
             bind.lyricsLinesContainer.setVisibility(View.GONE);
             bind.emptyDescriptionImageView.setVisibility(View.VISIBLE);
@@ -272,6 +276,10 @@ public class PlayerLyricsFragment extends Fragment {
                 bind.lyricsRetryButton.setVisibility(View.VISIBLE);
             } else if (currentStatus == PlayerBottomSheetViewModel.LYRICS_STATUS_NOT_FOUND) {
                 bind.titleEmptyDescriptionLabel.setText(R.string.player_lyrics_not_found);
+                bind.lyricsProgressBar.setVisibility(View.GONE);
+                bind.lyricsRetryButton.setVisibility(View.VISIBLE);
+            } else if (currentStatus == PlayerBottomSheetViewModel.LYRICS_STATUS_ERROR) {
+                bind.titleEmptyDescriptionLabel.setText(R.string.player_lyrics_error);
                 bind.lyricsProgressBar.setVisibility(View.GONE);
                 bind.lyricsRetryButton.setVisibility(View.VISIBLE);
             } else {
