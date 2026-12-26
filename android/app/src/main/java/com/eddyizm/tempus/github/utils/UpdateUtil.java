@@ -67,6 +67,17 @@ public class UpdateUtil {
         }
         if (text.isEmpty()) return null;
 
+        int dash = text.indexOf('-');
+        if (dash >= 0) {
+            String suffix = text.substring(dash + 1).toLowerCase(java.util.Locale.ROOT);
+            if (suffix.startsWith("beta") || suffix.startsWith("alpha") || suffix.startsWith("rc") || suffix.startsWith("pre")) {
+                text = text.substring(0, dash);
+            }
+        }
+        int space = text.indexOf(' ');
+        if (space >= 0) text = text.substring(0, space);
+        if (text.isEmpty()) return null;
+
         String[] parts = text.split("\\.", -1);
         int[] numbers = new int[parts.length];
         for (int i = 0; i < parts.length; i++) {

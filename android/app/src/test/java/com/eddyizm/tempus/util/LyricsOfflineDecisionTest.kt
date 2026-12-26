@@ -22,4 +22,12 @@ class LyricsOfflineDecisionTest {
         assertFalse(OfflineLyricsFetcher.canUseLrclib(false, false, false))
         assertFalse(OfflineLyricsFetcher.canUseLrclib(false, true, true))
     }
+
+    @Test
+    fun lrclibAllowedForHubTrackWithMetadata() {
+        assertTrue(OfflineLyricsFetcher.canUseLrclib(false, true, true, true))
+        assertFalse(OfflineLyricsFetcher.canUseLrclib(false, true, true, false))
+        assertFalse(OfflineLyricsFetcher.canUseLrclib(true, true, true, true))
+        assertFalse(OfflineLyricsFetcher.canUseLrclib(false, false, true, true))
+    }
 }

@@ -77,7 +77,7 @@ public class UpdateUtilTest {
         assertFalse(UpdateUtil.showUpdateDialog(release(null)));
         assertFalse(UpdateUtil.showUpdateDialog(release("v" + BuildConfig.VERSION_NAME)));
         assertFalse(UpdateUtil.showUpdateDialog(release("v1.0.12-fork")));
-        assertTrue(UpdateUtil.showUpdateDialog(release("v" + BuildConfig.VERSION_NAME + ".1")));
+        assertTrue(UpdateUtil.showUpdateDialog(release("v99.0.0")));
     }
 
     private static Assets asset(String name) {
