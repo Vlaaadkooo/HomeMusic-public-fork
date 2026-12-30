@@ -135,4 +135,22 @@ public class UpdateUtilTest {
         release.setAssets(new ArrayList<>(Arrays.asList(asset("notes.txt"))));
         assertNull(UpdateUtil.selectApkAsset(release));
     }
+
+    @Test
+    public void preReleaseVersionsAreOrderedBelowStable() {
+        assertTrue(UpdateUtil.isNewerVersion("1.0.31-beta.3", "v1.0.31"));
+        assertTrue(UpdateUtil.isNewerVersion("1.0.31-beta.3", "v1.0.31-beta.4"));
+        assertTrue(UpdateUtil.isNewerVersion("1.0.31-alpha", "v1.0.31-beta.1"));
+        assertFalse(UpdateUtil.isNewerVersion("1.0.31", "v1.0.31-beta.3"));
+        assertFalse(UpdateUtil.isNewerVersion("1.0.31-beta.3", "v1.0.31-beta.3"));
+        assertFalse(UpdateUtil.isNewerVersion("1.0.31-beta.3", "v1.0.31-beta.2"));
+    }
+
+    @Test
+    public void preReleaseComparisonHandlesVPrefixAndBuildMetadata() {
+        assertTrue(UpdateUtil.isNewerVersion("1.0.31-beta.3", "V1.0.31+build.5"));
+        assertTrue(UpdateUtil.isNewerVersion("1.0.31-beta.3+exp", "v1.0.31"));
+        assertFalse(UpdateUtil.isNewerVersion("1.0.31+build.1", "v1.0.31+build.2"));
+    }
+
 }
