@@ -424,6 +424,11 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
                 }
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
                     HubDislikes.isDisliked(mediaItem.mediaId)) {
+                    // A running crossfade targets this (skipped) item. Drop it so
+                    // the skip below does not desync the players or replay a slice.
+                    if (isCrossfadeFading()) {
+                        cancelCrossfadeForRouteChange()
+                    }
                     consecutiveDislikedSkips++
                     if (consecutiveDislikedSkips >= player.mediaItemCount.coerceAtLeast(1)) {
                         consecutiveDislikedSkips = 0
@@ -1138,9 +1143,19 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
         }
     }
 
+    private fun nextPlayableItemIndex(): Int {
+        if (!::exoplayer.isInitialized) return C.INDEX_UNSET
+        var index = exoplayer.nextMediaItemIndex
+        while (index != C.INDEX_UNSET && index < exoplayer.mediaItemCount) {
+            val item = exoplayer.getMediaItemAt(index)
+            if (!HubDislikes.isDisliked(item.mediaId)) return index
+            index++
+        }
+        return C.INDEX_UNSET
+    }
+
     private fun nextQueueItem(): MediaItem? {
-        if (!::exoplayer.isInitialized) return null
-        val index = exoplayer.nextMediaItemIndex
+        val index = nextPlayableItemIndex()
         if (index == C.INDEX_UNSET) return null
         return exoplayer.getMediaItemAt(index)
     }
@@ -1150,7 +1165,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
     }
 
     private fun nextQueueItemEvent(): CrossfadeCoordinator.PrimaryEvent.NextItemChanged {
-        val index = if (::exoplayer.isInitialized) exoplayer.nextMediaItemIndex else C.INDEX_UNSET
+        val index = nextPlayableItemIndex()
         val item = if (index == C.INDEX_UNSET) null else exoplayer.getMediaItemAt(index)
         return CrossfadeCoordinator.PrimaryEvent.NextItemChanged(
             hasNextItem = item != null,
