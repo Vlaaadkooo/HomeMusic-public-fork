@@ -58,10 +58,14 @@
         android:id="@+id/now_playing_song_lyrics_sroll_view"
         android:layout_width="0dp"
         android:layout_height="0dp"
+        android:layout_marginTop="44dp"
+        android:requiresFadingEdge="vertical"
+        android:fadingEdgeLength="56dp"
+        android:scrollbars="none"
+        android:clipToPadding="false"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintDimensionRatio="1:1"
         app:layout_constraintTop_toTopOf="parent">
 
         <LinearLayout
@@ -69,7 +73,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:gravity="center_horizontal" />
+            android:gravity="center_horizontal"
+            android:paddingTop="24dp"
+            android:paddingBottom="72dp" />
 
     </androidx.core.widget.NestedScrollView>
 
@@ -78,8 +84,15 @@
         style="@style/BodyLarge"
         android:layout_width="0dp"
         android:layout_height="0dp"
+        android:layout_marginTop="44dp"
         android:gravity="center_horizontal"
-        android:lineSpacingExtra="8dp"
+        android:lineSpacingExtra="10dp"
+        android:paddingTop="24dp"
+        android:paddingBottom="72dp"
+        android:scrollbars="vertical"
+        android:fadeScrollbars="true"
+        android:requiresFadingEdge="vertical"
+        android:fadingEdgeLength="56dp"
         android:visibility="gone"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
@@ -104,22 +117,57 @@
         app:layout_constraintBottom_toTopOf="@+id/sync_lyrics_tap_button"
         app:layout_constraintEnd_toEndOf="@+id/now_playing_song_lyrics_sroll_view" />
 
+    <ImageView
+        android:id="@+id/lyrics_saved_indicator"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
+        android:layout_marginStart="10dp"
+        android:layout_marginTop="10dp"
+        android:padding="6dp"
+        android:background="@drawable/bg_lyrics_saved_indicator"
+        android:contentDescription="@string/player_lyrics_downloaded_content_description"
+        android:src="@drawable/ic_done"
+        android:visibility="gone"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:tint="@android:color/white" />
+
     <com.google.android.material.button.MaterialButton
         android:id="@+id/sync_lyrics_tap_button"
         style="@style/Widget.Material3.Button.TonalButton.Icon"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:layout_margin="16dp"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_margin="8dp"
         android:insetLeft="0dp"
         android:insetTop="0dp"
         android:insetRight="0dp"
         android:insetBottom="0dp"
-        app:cornerRadius="64dp"
-        android:alpha="0.7"
-        android:visibility="visible"
+        app:cornerRadius="20dp"
+        android:alpha="0.55"
+        android:visibility="gone"
         app:icon="@drawable/ic_lyrics_sync_lock"
-        app:layout_constraintEnd_toEndOf="@+id/now_playing_song_lyrics_sroll_view"
-        app:layout_constraintBottom_toBottomOf="@+id/now_playing_song_lyrics_sroll_view" />
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/lyrics_more_button"
+        style="@style/Widget.Material3.Button.IconButton"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_marginTop="6dp"
+        android:layout_marginEnd="10dp"
+        android:background="@drawable/bg_lyrics_saved_indicator"
+        android:contentDescription="@string/player_lyrics_retry"
+        android:insetLeft="0dp"
+        android:insetTop="0dp"
+        android:insetRight="0dp"
+        android:insetBottom="0dp"
+        android:padding="6dp"
+        android:visibility="gone"
+        app:icon="@drawable/ic_more_vert"
+        app:iconTint="@android:color/white"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
 
     <TextView
         android:id="@+id/temp_lyrics_line_text_view"

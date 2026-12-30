@@ -95,6 +95,10 @@ public final class OfflineLyricsFetcher {
     }
 
     public static void fetchAsync(@Nullable Context context, @Nullable Child song, @Nullable Uri localUri, @Nullable FetchCallback onComplete) {
+        fetchAsync(context, song, localUri, false, onComplete);
+    }
+
+    public static void fetchAsync(@Nullable Context context, @Nullable Child song, @Nullable Uri localUri, boolean bypassCache, @Nullable FetchCallback onComplete) {
         if (context == null || song == null || isEmpty(song.getId())) {
             if (onComplete != null) onComplete.onComplete(FetchResult.NOT_FOUND);
             return;
@@ -105,7 +109,7 @@ public final class OfflineLyricsFetcher {
         EXECUTOR.execute(() -> {
             FetchResult result = FetchResult.NOT_FOUND;
             try {
-                result = fetchSync(appContext, songId, song, localUri, null);
+                result = fetchSync(appContext, songId, song, localUri, null, bypassCache);
             } catch (Exception e) {
                 result = FetchResult.ERROR;
             } finally {
@@ -152,10 +156,19 @@ public final class OfflineLyricsFetcher {
                                   @Nullable Child knownSong,
                                   @Nullable Uri localUri,
                                   @Nullable File localFile) {
+        return fetchSync(context, songId, knownSong, localUri, localFile, false);
+    }
+
+    static FetchResult fetchSync(Context context,
+                                  String songId,
+                                  @Nullable Child knownSong,
+                                  @Nullable Uri localUri,
+                                  @Nullable File localFile,
+                                  boolean bypassCache) {
         boolean[] networkError = {false};
         try {
             AppDatabase database = AppDatabase.getInstance();
-            LyricsCache existing = database.lyricsDao().getOne(songId);
+            LyricsCache existing = bypassCache ? null : database.lyricsDao().getOne(songId);
             Child song = knownSong;
 
             if (song == null && localFile == null && localUri == null) {
@@ -163,7 +176,7 @@ public final class OfflineLyricsFetcher {
             }
 
             // Secondary lookup by normalized artist/title when no direct cache hit.
-            if (existing == null) {
+            if (existing == null && !bypassCache) {
                 if (song == null) {
                     Download download = database.downloadDao().getOne(songId);
                     for (int attempt = 0; download == null && attempt < 20; attempt++) {
@@ -305,6 +318,78 @@ public final class OfflineLyricsFetcher {
         return fetchFromLrclib(artist, title, album, durationSeconds, null);
     }
 
+    public static List<LrclibTrack> searchLrclibCandidates(@Nullable String artist, @Nullable String title, @Nullable String album, @Nullable Integer durationSeconds) {
+        List<LrclibTrack> out = new ArrayList<>();
+        if (isEmpty(title)) return out;
+        try {
+            StringBuilder url = new StringBuilder("https://lrclib.net/api/search?");
+            url.append("track_name=").append(URLEncoder.encode(title, "UTF-8"));
+            if (!isEmpty(artist)) url.append("&artist_name=").append(URLEncoder.encode(artist, "UTF-8"));
+            if (!isEmpty(album)) url.append("&album_name=").append(URLEncoder.encode(album, "UTF-8"));
+            if (durationSeconds != null && durationSeconds > 0) url.append("&duration=").append(durationSeconds);
+            out.addAll(fetchLrclibArray(url.toString()));
+            if (!isEmpty(artist)) {
+                String fallbackUrl = "https://lrclib.net/api/search?track_name=" + URLEncoder.encode(title, "UTF-8");
+                for (LrclibTrack t : fetchLrclibArray(fallbackUrl)) {
+                    boolean dup = false;
+                    for (LrclibTrack e : out) {
+                        if (e != null && t != null && e.id == t.id && e.id != 0) { dup = true; break; }
+                    }
+                    if (!dup) out.add(t);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        LrclibTrack ovh = fetchFromLyricsOvh(artist, title);
+        if (ovh != null) out.add(ovh);
+        return out;
+    }
+
+    private static List<LrclibTrack> fetchLrclibArray(String url) {
+        List<LrclibTrack> out = new ArrayList<>();
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(4000);
+            conn.setReadTimeout(4000);
+            conn.setRequestProperty("User-Agent", "HomeMusic/1.0");
+            if (conn.getResponseCode() == 200) {
+                BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) sb.append(line).append('\n');
+                reader.close();
+                LrclibTrack[] arr = GSON.fromJson(sb.toString(), LrclibTrack[].class);
+                if (arr != null) out.addAll(Arrays.asList(arr));
+            }
+            conn.disconnect();
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    public static boolean applyLrclibCandidate(@Nullable Context context, @Nullable String songId, @Nullable Child song, @Nullable LrclibTrack track) {
+        if (context == null || isEmpty(songId) || track == null) return false;
+        LyricsPayload payload = payloadFromLrclibTrack(track);
+        if (payload == null) return false;
+        LyricsCache cache = buildCache(songId, song, payload, System.currentTimeMillis());
+        storeAndWritePackage(appContext(context), AppDatabase.getInstance(), cache);
+        return true;
+    }
+
+    @Nullable
+    public static LyricsPayload payloadFromLrclibTrack(@Nullable LrclibTrack chosen) {
+        if (chosen == null) return null;
+        if (chosen.instrumental && !hasText(chosen.syncedLyrics) && !hasText(chosen.plainLyrics)) return null;
+        if (hasText(chosen.syncedLyrics)) {
+            LyricsList parsed = parseLrc(chosen.syncedLyrics);
+            if (parsed != null) return LyricsPayload.structured(parsed);
+            return LyricsPayload.text(chosen.syncedLyrics);
+        }
+        if (hasText(chosen.plainLyrics)) return LyricsPayload.text(chosen.plainLyrics);
+        return null;
+    }
+
     @Nullable
     private static LyricsPayload fetchFromLrclib(String artist, String title, String album, Integer durationSeconds, boolean[] errorFlag) {
         if (isEmpty(title)) return null;
@@ -363,6 +448,9 @@ public final class OfflineLyricsFetcher {
                 } catch (Exception e) {
                     if (errorFlag != null) errorFlag[0] = true;
                 }
+            }
+            if (chosen == null) {
+                chosen = fetchFromLyricsOvh(artist, title);
             }
             if (chosen == null) return null;
             if (chosen.instrumental && !hasText(chosen.syncedLyrics) && !hasText(chosen.plainLyrics)) {
@@ -593,6 +681,44 @@ public final class OfflineLyricsFetcher {
     private static Context appContext(Context context) {
         Context app = context.getApplicationContext();
         return app != null ? app : context;
+    }
+
+    @Nullable
+    private static LrclibTrack fetchFromLyricsOvh(@Nullable String artist, @Nullable String title) {
+        if (isEmpty(artist) || isEmpty(title)) return null;
+        try {
+            String url = "https://api.lyrics.ovh/v1/" + URLEncoder.encode(artist.trim(), "UTF-8") + "/" + URLEncoder.encode(title.trim(), "UTF-8");
+            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(4000);
+            conn.setReadTimeout(5000);
+            conn.setRequestProperty("User-Agent", "HomeMusic/1.0");
+            int code = conn.getResponseCode();
+            if (code == 200) {
+                BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) sb.append(line);
+                reader.close();
+                conn.disconnect();
+                org.json.JSONObject json = new org.json.JSONObject(sb.toString());
+                String lyrics = json.optString("lyrics", null);
+                if (hasText(lyrics)) {
+                    LrclibTrack t = new LrclibTrack();
+                    t.id = -1;
+                    t.artistName = artist;
+                    t.trackName = title;
+                    t.albumName = "lyrics.ovh";
+                    t.plainLyrics = lyrics.trim();
+                    t.syncedLyrics = null;
+                    return t;
+                }
+            } else {
+                conn.disconnect();
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     static final class LyricsPayload {

@@ -408,6 +408,24 @@ object Preferences {
     }
 
     @JvmStatic
+    fun isLyricsHidden(songId: String?): Boolean {
+        if (songId.isNullOrEmpty()) return false
+        return App.getInstance().preferences.getBoolean("lyrics_hidden_$songId", false)
+    }
+
+    @JvmStatic
+    fun setLyricsHidden(songId: String?, hidden: Boolean) {
+        if (songId.isNullOrEmpty()) return
+        val editor = App.getInstance().preferences.edit()
+        if (hidden) {
+            editor.putBoolean("lyrics_hidden_$songId", true)
+        } else {
+            editor.remove("lyrics_hidden_$songId")
+        }
+        editor.apply()
+    }
+
+    @JvmStatic
     fun getLocalAddress(): String? {
         return App.getInstance().preferences.getString(LOCAL_ADDRESS, null)
     }

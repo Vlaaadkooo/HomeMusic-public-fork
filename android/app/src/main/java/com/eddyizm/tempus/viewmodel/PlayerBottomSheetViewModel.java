@@ -69,6 +69,7 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
     public static final int LYRICS_STATUS_NOT_FOUND = 3;
     public static final int LYRICS_STATUS_OFFLINE = 4;
     public static final int LYRICS_STATUS_ERROR = 5;
+    public static final int LYRICS_STATUS_HIDDEN = 6;
 
     private final MutableLiveData<String> lyricsLiveData = new MutableLiveData<>(null);
     private final MutableLiveData<LyricsList> lyricsListLiveData = new MutableLiveData<>(null);
@@ -175,6 +176,14 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
     }
 
     public void refreshMediaInfo(LifecycleOwner owner, Child media) {
+        refreshMediaInfo(owner, media, false, false);
+    }
+
+    public void refreshMediaInfo(LifecycleOwner owner, Child media, boolean force) {
+        refreshMediaInfo(owner, media, force, force);
+    }
+
+    public void refreshMediaInfo(LifecycleOwner owner, Child media, boolean force, boolean clearHidden) {
         String songId = media != null ? media.getId() : currentSongId;
 
         if (TextUtils.isEmpty(songId) || owner == null) {
@@ -182,15 +191,34 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
             return;
         }
 
-        // Idempotency: do not reset already found lyrics for the same track.
-        if (songId.equals(currentSongId) && lyricsLiveData.getValue() != null) {
+        boolean sameSong = songId.equals(currentSongId);
+        boolean hasLyrics = lyricsLiveData.getValue() != null || lyricsListLiveData.getValue() != null;
+        // Idempotency: do not reset already found lyrics for the same track unless forced.
+        if (!force && sameSong && hasLyrics) {
             return;
         }
 
-        lyricsLiveData.postValue(null);
-        lyricsListLiveData.postValue(null);
-        lyricsCachedLiveData.postValue(false);
-        lyricsStatusLiveData.postValue(LYRICS_STATUS_SEARCHING);
+        if (Preferences.isLyricsHidden(songId)) {
+            if (clearHidden) {
+                Preferences.setLyricsHidden(songId, false);
+            } else {
+                clearCachedLyricsObserver();
+                lyricsLiveData.postValue(null);
+                lyricsListLiveData.postValue(null);
+                lyricsCachedLiveData.postValue(false);
+                lyricsStatusLiveData.postValue(LYRICS_STATUS_HIDDEN);
+                currentSongId = songId;
+                return;
+            }
+        }
+
+        // For a new track, always reset visible state so previous lyrics never leak.
+        if (!sameSong || force) {
+            lyricsLiveData.postValue(null);
+            lyricsListLiveData.postValue(null);
+            lyricsCachedLiveData.postValue(false);
+            lyricsStatusLiveData.postValue(LYRICS_STATUS_SEARCHING);
+        }
 
         clearCachedLyricsObserver();
 
@@ -273,15 +301,17 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
         Child local = LiveMediaResolver.resolveLocal(mediaType, mediaId, mediaItem, queue, download);
 
         int generation = liveMediaTracker.beginTrack(mediaId, local);
-        currentSongId = mediaId;
+        boolean trackChanged = !TextUtils.equals(currentSongId, mediaId);
 
         if (!TextUtils.isEmpty(mediaId)) {
-            refreshMediaInfo(owner, local);
+            refreshMediaInfo(owner, local, trackChanged, false);
         } else {
+            currentSongId = null;
             clearCachedLyricsObserver();
             lyricsLiveData.postValue(null);
             lyricsListLiveData.postValue(null);
             lyricsCachedLiveData.postValue(false);
+            lyricsStatusLiveData.postValue(LYRICS_STATUS_IDLE);
         }
 
         if (mediaType != null) {
@@ -495,6 +525,129 @@ public class PlayerBottomSheetViewModel extends AndroidViewModel {
 
         saveLyricsToCache(media, lyrics, lyricsList);
         return true;
+    }
+
+    public interface LyricsCandidatesCallback {
+        void onResult(List<OfflineLyricsFetcher.LrclibTrack> candidates);
+    }
+
+    public void searchLyricsCandidates(String artist, String title, String album, Integer duration, LyricsCandidatesCallback cb) {
+        new Thread(() -> {
+            List<OfflineLyricsFetcher.LrclibTrack> result = OfflineLyricsFetcher.searchLrclibCandidates(artist, title, album, duration);
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> cb.onResult(result));
+        }).start();
+    }
+
+    public void applyLyricsCandidate(LifecycleOwner owner, OfflineLyricsFetcher.LrclibTrack track) {
+        Child media = getLiveMedia().getValue();
+        String songId = media != null ? media.getId() : currentSongId;
+        if (TextUtils.isEmpty(songId) || owner == null || track == null) return;
+        final String finalSongId = songId;
+        final Child finalMedia = media;
+        clearCachedLyricsObserver();
+        lyricsLiveData.postValue(null);
+        lyricsListLiveData.postValue(null);
+        lyricsCachedLiveData.postValue(false);
+        lyricsStatusLiveData.postValue(LYRICS_STATUS_SEARCHING);
+        currentSongId = songId;
+        final int generation = ++lyricsGeneration;
+        observeCachedLyrics(owner, songId);
+        new Thread(() -> {
+            try {
+                Preferences.setLyricsHidden(finalSongId, false);
+                com.eddyizm.tempus.database.AppDatabase.getInstance().lyricsDao().delete(finalSongId);
+            } catch (Exception ignored) {
+            }
+            boolean ok = OfflineLyricsFetcher.applyLrclibCandidate(getApplication().getApplicationContext(), finalSongId, finalMedia, track);
+            if (generation != lyricsGeneration || !finalSongId.equals(currentSongId)) return;
+            LyricsCache found = lyricsRepository.getLyrics(finalSongId);
+            if (ok && found != null && hasLyricsCache(found)) {
+                onCachedLyricsChanged(found);
+                lyricsStatusLiveData.postValue(LYRICS_STATUS_FOUND);
+            } else {
+                lyricsStatusLiveData.postValue(LYRICS_STATUS_NOT_FOUND);
+            }
+        }).start();
+    }
+
+    public void clearLyricsCacheAndRefresh(LifecycleOwner owner) {
+        clearLyricsCacheAndRefresh(owner, null, null);
+    }
+
+    public void hideLyricsForCurrentMedia() {
+        Child media = getLiveMedia().getValue();
+        String songId = media != null ? media.getId() : currentSongId;
+        if (TextUtils.isEmpty(songId)) return;
+        final String finalSongId = songId;
+        clearCachedLyricsObserver();
+        lyricsRepository.delete(songId);
+        lyricsLiveData.postValue(null);
+        lyricsListLiveData.postValue(null);
+        lyricsCachedLiveData.postValue(false);
+        lyricsStatusLiveData.postValue(LYRICS_STATUS_HIDDEN);
+        currentSongId = songId;
+        new Thread(() -> {
+            try {
+                com.eddyizm.tempus.database.AppDatabase.getInstance().lyricsDao().delete(finalSongId);
+                Preferences.setLyricsHidden(finalSongId, true);
+            } catch (Exception ignored) {
+            }
+        }).start();
+    }
+
+    public void clearLyricsCacheAndRefresh(LifecycleOwner owner, @androidx.annotation.Nullable String overrideArtist, @androidx.annotation.Nullable String overrideTitle) {
+        Child media = getLiveMedia().getValue();
+        String songId = media != null ? media.getId() : currentSongId;
+        if (TextUtils.isEmpty(songId) || owner == null) {
+            return;
+        }
+
+        final String finalSongId = songId;
+        Child queryMedia = media;
+        if (!TextUtils.isEmpty(overrideArtist) || !TextUtils.isEmpty(overrideTitle)) {
+            Child custom = new Child(finalSongId);
+            if (media != null) {
+                custom.setArtist(media.getArtist());
+                custom.setTitle(media.getTitle());
+                custom.setAlbum(media.getAlbum());
+                custom.setDuration(media.getDuration());
+            }
+            if (!TextUtils.isEmpty(overrideArtist)) custom.setArtist(overrideArtist);
+            if (!TextUtils.isEmpty(overrideTitle)) custom.setTitle(overrideTitle);
+            queryMedia = custom;
+        }
+        final Child finalMedia = queryMedia;
+        clearCachedLyricsObserver();
+        lyricsLiveData.postValue(null);
+        lyricsListLiveData.postValue(null);
+        lyricsCachedLiveData.postValue(false);
+        lyricsStatusLiveData.postValue(LYRICS_STATUS_SEARCHING);
+        currentSongId = songId;
+        final int generation = ++lyricsGeneration;
+        observeCachedLyrics(owner, songId);
+
+        new Thread(() -> {
+            try {
+                Preferences.setLyricsHidden(finalSongId, false);
+                com.eddyizm.tempus.database.AppDatabase.getInstance().lyricsDao().delete(finalSongId);
+            } catch (Exception ignored) {
+            }
+            OfflineLyricsFetcher.fetchAsync(getApplication().getApplicationContext(), finalMedia, null, true, (OfflineLyricsFetcher.FetchCallback) result -> {
+                if (generation != lyricsGeneration) return;
+                if (!finalSongId.equals(currentSongId)) return;
+                LyricsCache found = lyricsRepository.getLyrics(finalSongId);
+                if (found != null && hasLyricsCache(found)) {
+                    onCachedLyricsChanged(found);
+                    lyricsStatusLiveData.postValue(LYRICS_STATUS_FOUND);
+                } else if (result == OfflineLyricsFetcher.FetchResult.OFFLINE || Preferences.isForcedOfflineActive() || !NetworkUtil.hasInternet()) {
+                    lyricsStatusLiveData.postValue(LYRICS_STATUS_OFFLINE);
+                } else if (result == OfflineLyricsFetcher.FetchResult.ERROR) {
+                    lyricsStatusLiveData.postValue(LYRICS_STATUS_ERROR);
+                } else {
+                    lyricsStatusLiveData.postValue(LYRICS_STATUS_NOT_FOUND);
+                }
+            });
+        }).start();
     }
 
     public LiveData<Boolean> getLyricsCachedState() {

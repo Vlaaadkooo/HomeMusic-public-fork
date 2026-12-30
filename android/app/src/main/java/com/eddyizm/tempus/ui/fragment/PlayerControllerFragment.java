@@ -781,7 +781,9 @@ public class PlayerControllerFragment extends Fragment {
             setTextIfChanged(playerMediaTitleLabel, mainTitle);
             setTextIfChanged(playerArtistNameLabel, stationName);
 
+            playerMediaTitleLabel.setSelected(false);
             playerMediaTitleLabel.setSelected(true);
+            playerArtistNameLabel.setSelected(false);
             playerArtistNameLabel.setSelected(true);
 
             playerMediaTitleLabel.setVisibility(!TextUtils.isEmpty(mainTitle) ? View.VISIBLE : View.GONE);
@@ -803,7 +805,9 @@ public class PlayerControllerFragment extends Fragment {
                         ? String.valueOf(mediaMetadata.artist)
                         : "");
 
+        playerMediaTitleLabel.setSelected(false);
         playerMediaTitleLabel.setSelected(true);
+        playerArtistNameLabel.setSelected(false);
         playerArtistNameLabel.setSelected(true);
         HubSmartUi.decorateArtist(playerArtistNameLabel, mediaMetadata.extras != null ? mediaMetadata.extras.getString("id") : null);
 
