@@ -255,6 +255,16 @@ public class SongHorizontalAdapter extends RecyclerView.Adapter<SongHorizontalAd
     private void bindPlaybackState(@NonNull ViewHolder holder, @NonNull Child song) {
         boolean isCurrent = currentPlayingId != null && currentPlayingId.equals(song.getId());
 
+        // HomeMusic: visually highlight the currently playing track with an
+        // adaptive rounded background (theme-aware, low alpha).
+        if (isCurrent) {
+            holder.itemView.setBackgroundResource(R.drawable.bg_current_track);
+        } else {
+            android.util.TypedValue tv = new android.util.TypedValue();
+            holder.itemView.getContext().getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true);
+            holder.itemView.setBackgroundResource(tv.resourceId);
+        }
+
         if (isCurrent) {
             holder.item.playPauseIcon.setVisibility(View.VISIBLE);
             if (isPlaying) {
