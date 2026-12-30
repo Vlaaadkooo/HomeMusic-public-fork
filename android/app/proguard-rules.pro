@@ -60,3 +60,8 @@
 -dontwarn com.github.luben.zstd.**
 -dontwarn org.brotli.dec.**
 -dontwarn org.tukaani.xz.**
+
+# HomeMusic: lyrics models parsed via Gson reflection (release-only regression)
+-keep class com.eddyizm.tempus.util.OfflineLyricsFetcher$LrclibTrack { *; }
+-keep class com.eddyizm.tempus.subsonic.models.LyricsList { *; }
+-keep class com.eddyizm.tempus.subsonic.models.Line { *; }
