@@ -22,6 +22,7 @@ import com.eddyizm.tempus.R;
 import com.eddyizm.tempus.databinding.ItemHorizontalTrackBinding;
 import com.eddyizm.tempus.glide.CustomGlideRequest;
 import com.eddyizm.tempus.homemusic.HomeOffline;
+import com.eddyizm.tempus.homemusic.HubDislikes;
 import com.eddyizm.tempus.homemusic.HomeSongSelection;
 import com.eddyizm.tempus.homemusic.SongSelection;
 import com.eddyizm.tempus.interfaces.ClickCallback;
@@ -233,6 +234,13 @@ public class SongHorizontalAdapter extends RecyclerView.Adapter<SongHorizontalAd
         } else {
             holder.item.ratingIndicatorImageView.setVisibility(View.GONE);
         }
+
+        // HomeMusic: disliked tracks are shown dimmed (grayed) in playlists too.
+        boolean isDisliked = HubDislikes.isDisliked(song.getId());
+        float dislikedAlpha = isDisliked ? 0.2f : 1.0f;
+        holder.item.searchResultSongTitleTextView.setAlpha(dislikedAlpha);
+        holder.item.searchResultSongSubtitleTextView.setAlpha(dislikedAlpha);
+        if (holder.item.songCoverImageView != null) holder.item.songCoverImageView.setAlpha(dislikedAlpha);
 
         bindPlaybackState(holder, song);
         HomeSongSelection.bindRow(holder.itemView, holder.item.searchResultSongMoreButton, selection, song);
