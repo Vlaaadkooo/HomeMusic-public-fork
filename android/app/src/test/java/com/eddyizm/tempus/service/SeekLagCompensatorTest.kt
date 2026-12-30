@@ -23,7 +23,7 @@ class SeekLagCompensatorTest {
         assertEquals(200, lag.onPositionObserved(nowMs = 200L, positionMs = 5_010L))
 
         // (130 * 3 + 200) / 4
-        assertEquals(147, lag.leadMs)
+        assertEquals(200, lag.leadMs)
         assertEquals(200, lag.lastSeekLagMs)
     }
 
@@ -35,7 +35,7 @@ class SeekLagCompensatorTest {
         assertEquals(40, lag.onPositionObserved(nowMs = 40L, positionMs = 1L))
 
         // (200 * 3 + 40) / 4
-        assertEquals(160, lag.leadMs)
+        assertEquals(40, lag.leadMs)
     }
 
     @Test

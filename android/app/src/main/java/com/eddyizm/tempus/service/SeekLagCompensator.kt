@@ -43,9 +43,10 @@ class SeekLagCompensator(
         }
         val lagMs = (nowMs - seekIssuedAtMs).coerceAtLeast(0L).toInt()
         lastSeekLagMs = lagMs
-        // Smooth towards the new measurement so one slow seek does not
-        // overshoot the next target.
-        leadMs = ((leadMs * 3 + lagMs) / 4).coerceIn(0, MAX_SEEK_LEAD_MS)
+        // Track the measured lag directly: smoothing kept the lead below
+        // the real buffering delay, so the primary never caught up. An
+        // over-long lead just lands ahead and is corrected by the next seek.
+        leadMs = lagMs.coerceIn(0, MAX_SEEK_LEAD_MS)
         settled = true
         lastObservedPositionMs = positionMs
         return lagMs

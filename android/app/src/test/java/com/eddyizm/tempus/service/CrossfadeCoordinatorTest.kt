@@ -343,7 +343,7 @@ class CrossfadeCoordinatorTest {
         coordinator.tick(3_070, TRACK_MS)
         coordinator.tick(3_080, TRACK_MS)
 
-        assertEquals(3, handoff.seeks.size)
+        assertEquals(4, handoff.seeks.size)
         // The drift never shrinks: the ramp now waits for the deadline.
         assertNull(coordinator.offsetAtRampStartMs)
         assertNull(coordinator.residualDriftMs)

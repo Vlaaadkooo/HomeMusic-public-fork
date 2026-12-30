@@ -112,6 +112,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
         removePending = { crossfadeTicker.removeCallbacks(crossfadeTickRunnable) },
     )
     private var crossfadeTickNumber = 0L
+    private var suppressTailStopRelease = false
     private val promotionSeek = PromotionSeekState()
     private var tailMediaId: String? = null
     private var tailQueueIndex: Int = C.INDEX_UNSET
@@ -1068,7 +1069,8 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             }
             Log.d(TAG, "crossfade tick #$crossfadeTickNumber promotion primary=$positionMs " +
                 "tail=$tailPositionMs drift=${currentOffsetMs}ms " +
-                "seekLead=${seekLag.leadMs}ms lastSeekLag=${seekLag.lastSeekLagMs}ms")
+                "seekLead=${seekLag.leadMs}ms lastSeekLag=${seekLag.lastSeekLagMs}ms " +
+                "state=${exoplayer.playbackState} playing=${exoplayer.isPlaying} pwr=${exoplayer.playWhenReady} loading=${exoplayer.isLoading} vol=${exoplayer.volume}")
             logPromotionGainMismatch()
             val residualDriftMs = coordinator.residualDriftMs
             if (residualDriftMs != null && residualDriftMs != lastResidualDriftMs) {
@@ -1277,10 +1279,12 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
         }
 
         override fun stop() {
+            if (suppressTailStopRelease) return
             tailExoPlayer?.stop()
         }
 
         override fun release() {
+            if (suppressTailStopRelease) return
             releaseTailPlayer()
         }
 
@@ -1317,6 +1321,30 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             seekLag.onSeekIssued(issuedAtMs, positionBeforeSeek)
             Log.d(TAG, "crossfade handoff seek: index=$tailIndex tail=$positionMs " +
                 "lead=${seekLag.leadMs} target=$targetMs")
+        }
+
+        override fun alignTo(tailPositionMs: Long) {
+            // Post-takeover alignment: the promotion can end with the primary
+            // behind the tail. Seek it to the tail's final position while muted,
+            // then unmute only once the seek has landed, so the decoder flush is
+            // not heard as a gap or a repeat.
+            val target = tailPositionMs
+            exoplayer.volume = 0f
+            Log.d(TAG, "crossfade post-takeover align: tail=$target primary=${exoplayer.currentPosition}")
+            Handler(Looper.getMainLooper()).post {
+                promotionSeek.onIssued(target)
+                exoplayer.seekTo(target)
+                val unmute = object : Runnable {
+                    override fun run() {
+                        if (exoplayer.currentPosition >= target - 30) {
+                            exoplayer.volume = 1f
+                        } else {
+                            Handler(Looper.getMainLooper()).postDelayed(this, 16)
+                        }
+                    }
+                }
+                Handler(Looper.getMainLooper()).postDelayed(unmute, 16)
+            }
         }
 
         override fun isReady(): Boolean {

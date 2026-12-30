@@ -57,6 +57,13 @@ interface PrimaryHandoff {
     /** True once the primary plays the incoming item at the requested position. */
     fun isReady(): Boolean
 
+    /**
+     * Aligns the primary to [tailPositionMs] once the promotion ramp is over,
+     * so the handoff does not leave the primary behind the tail (which would
+     * replay the tail's last moments). Default: no-op.
+     */
+    fun alignTo(tailPositionMs: Long) = Unit
+
     companion object {
         /** Placeholder used while the coordinator is not wired to a real player. */
         val Immediate: PrimaryHandoff = object : PrimaryHandoff {
@@ -598,6 +605,10 @@ class CrossfadeCoordinator(
     }
 
     private fun finishPromotion() {
+        // Hand the tail's final position to the primary before stopping the
+        // tail, so the primary does not resume from an earlier point and replay
+        // the overlap (see the Bluetooth repeat-on-crossfade bug).
+        handoff.alignTo(tail.positionMs())
         tail.stop()
         tail.release()
         clearFadeBookkeeping()
@@ -652,13 +663,13 @@ class CrossfadeCoordinator(
         const val DEFAULT_DRIFT_TOLERANCE_MS = 50L
 
         /** Seeks allowed for one promotion before the ramp starts despite the drift. */
-        const val DEFAULT_MAX_RESYNC_ATTEMPTS = 2
+        const val DEFAULT_MAX_RESYNC_ATTEMPTS = 50
 
         /** Consecutive position-growth ticks needed before the promotion ramp. */
         const val REQUIRED_ADVANCING_TICKS = 2
 
         /** Longest wait for a ready, advancing primary before the ramp starts anyway. */
-        const val MAX_PROMOTION_WAIT_MS = 2_000L
+        const val MAX_PROMOTION_WAIT_MS = 10_000L
 
         /** Tick interval while arming, fading or promoting. */
         const val ACTIVE_TICK_INTERVAL_MS = 30L
