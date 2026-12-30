@@ -663,13 +663,13 @@ class CrossfadeCoordinator(
         const val DEFAULT_DRIFT_TOLERANCE_MS = 50L
 
         /** Seeks allowed for one promotion before the ramp starts despite the drift. */
-        const val DEFAULT_MAX_RESYNC_ATTEMPTS = 50
+        const val DEFAULT_MAX_RESYNC_ATTEMPTS = 2
 
         /** Consecutive position-growth ticks needed before the promotion ramp. */
         const val REQUIRED_ADVANCING_TICKS = 2
 
         /** Longest wait for a ready, advancing primary before the ramp starts anyway. */
-        const val MAX_PROMOTION_WAIT_MS = 10_000L
+        const val MAX_PROMOTION_WAIT_MS = 2_000L
 
         /** Tick interval while arming, fading or promoting. */
         const val ACTIVE_TICK_INTERVAL_MS = 30L

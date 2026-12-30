@@ -348,25 +348,21 @@ public class SearchFragment extends Fragment implements ClickCallback {
     }
 
     private void observePlayback() {
-        playbackViewModel.getCurrentSongId().observe(getViewLifecycleOwner(), id -> {
+        playbackViewModel.getPlaybackState().observe(getViewLifecycleOwner(), ps -> {
             if (songHorizontalAdapter != null) {
-                Boolean playing = playbackViewModel.getIsPlaying().getValue();
-                songHorizontalAdapter.setPlaybackState(id, playing != null && playing);
-            }
-        });
-        playbackViewModel.getIsPlaying().observe(getViewLifecycleOwner(), playing -> {
-            if (songHorizontalAdapter != null) {
-                String id = playbackViewModel.getCurrentSongId().getValue();
-                songHorizontalAdapter.setPlaybackState(id, playing != null && playing);
+                String id = ps == null ? null : ps.songId;
+                boolean playing = ps != null && ps.playing;
+                songHorizontalAdapter.setPlaybackState(id, playing);
             }
         });
     }
 
     private void reapplyPlayback() {
         if (songHorizontalAdapter != null) {
-            String id = playbackViewModel.getCurrentSongId().getValue();
-            Boolean playing = playbackViewModel.getIsPlaying().getValue();
-            songHorizontalAdapter.setPlaybackState(id, playing != null && playing);
+            PlaybackViewModel.State ps = playbackViewModel.getPlaybackState().getValue();
+            String id = ps == null ? null : ps.songId;
+            boolean playing = ps != null && ps.playing;
+            songHorizontalAdapter.setPlaybackState(id, playing);
         }
     }
 

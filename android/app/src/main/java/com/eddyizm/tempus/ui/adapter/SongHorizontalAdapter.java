@@ -2,6 +2,8 @@ package com.eddyizm.tempus.ui.adapter;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -318,7 +320,21 @@ public class SongHorizontalAdapter extends RecyclerView.Adapter<SongHorizontalAd
         return position;
     }
 
+    private long lastPlaybackStateChangeMs = 0;
+
     public void setPlaybackState(String mediaId, boolean playing) {
+        long now = System.currentTimeMillis();
+        // Ignore rapid intermediate transitions (e.g. disliked skip) that would
+        // make the highlight flicker between two tracks for a few seconds.
+        if (mediaId != null && currentPlayingId != null && !mediaId.equals(currentPlayingId)
+                && (now - lastPlaybackStateChangeMs) < 250) {
+            return;
+        }
+        lastPlaybackStateChangeMs = now;
+        applyPlaybackState(mediaId, playing);
+    }
+
+    private void applyPlaybackState(String mediaId, boolean playing) {
         String oldId = this.currentPlayingId;
         boolean oldPlaying = this.isPlaying;
         List<Integer> oldPositions = currentPlayingPositions;

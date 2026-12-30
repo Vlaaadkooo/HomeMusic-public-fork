@@ -360,18 +360,12 @@ public class PlayerQueueFragment extends Fragment implements ClickCallback {
     }
 
     private void observePlayback() {
-        playbackViewModel.getCurrentSongId().observe(getViewLifecycleOwner(), id -> {
+        playbackViewModel.getPlaybackState().observe(getViewLifecycleOwner(), ps -> {
             if (com.eddyizm.tempus.lan.LanRemoteSession.isActive()) { reapplyPlayback(); return; }
             if (playerSongQueueAdapter != null) {
-                Boolean playing = playbackViewModel.getIsPlaying().getValue();
-                playerSongQueueAdapter.setPlaybackState(id, playing != null && playing);
-            }
-        });
-        playbackViewModel.getIsPlaying().observe(getViewLifecycleOwner(), playing -> {
-            if (com.eddyizm.tempus.lan.LanRemoteSession.isActive()) { reapplyPlayback(); return; }
-            if (playerSongQueueAdapter != null) {
-                String id = playbackViewModel.getCurrentSongId().getValue();
-                playerSongQueueAdapter.setPlaybackState(id, playing != null && playing);
+                String id = ps == null ? null : ps.songId;
+                boolean playing = ps != null && ps.playing;
+                playerSongQueueAdapter.setPlaybackState(id, playing);
             }
         });
     }
@@ -385,9 +379,10 @@ public class PlayerQueueFragment extends Fragment implements ClickCallback {
                 playerSongQueueAdapter.setPlaybackState(id, state.getPlaying());
                 return;
             }
-            String id = playbackViewModel.getCurrentSongId().getValue();
-            Boolean playing = playbackViewModel.getIsPlaying().getValue();
-            playerSongQueueAdapter.setPlaybackState(id, playing != null && playing);
+            PlaybackViewModel.State ps = playbackViewModel.getPlaybackState().getValue();
+            String id = ps == null ? null : ps.songId;
+            boolean playing = ps != null && ps.playing;
+            playerSongQueueAdapter.setPlaybackState(id, playing);
         }
     }
 

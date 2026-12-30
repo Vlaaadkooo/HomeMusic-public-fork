@@ -1508,48 +1508,40 @@ public class HomeTabMusicFragment extends Fragment implements ClickCallback {
     }
 
     private void observeStarredSongsPlayback() {
-        playbackViewModel.getCurrentSongId().observe(getViewLifecycleOwner(), id -> {
+        playbackViewModel.getPlaybackState().observe(getViewLifecycleOwner(), ps -> {
             if (starredSongAdapter != null) {
-                Boolean playing = playbackViewModel.getIsPlaying().getValue();
-                starredSongAdapter.setPlaybackState(id, playing != null && playing);
-            }
-        });
-        playbackViewModel.getIsPlaying().observe(getViewLifecycleOwner(), playing -> {
-            if (starredSongAdapter != null) {
-                String id = playbackViewModel.getCurrentSongId().getValue();
-                starredSongAdapter.setPlaybackState(id, playing != null && playing);
+                String id = ps == null ? null : ps.songId;
+                boolean playing = ps != null && ps.playing;
+                starredSongAdapter.setPlaybackState(id, playing);
             }
         });
     }
 
     private void observeTopSongsPlayback() {
-        playbackViewModel.getCurrentSongId().observe(getViewLifecycleOwner(), id -> {
+        playbackViewModel.getPlaybackState().observe(getViewLifecycleOwner(), ps -> {
             if (topSongAdapter != null) {
-                Boolean playing = playbackViewModel.getIsPlaying().getValue();
-                topSongAdapter.setPlaybackState(id, playing != null && playing);
-            }
-        });
-        playbackViewModel.getIsPlaying().observe(getViewLifecycleOwner(), playing -> {
-            if (topSongAdapter != null) {
-                String id = playbackViewModel.getCurrentSongId().getValue();
-                topSongAdapter.setPlaybackState(id, playing != null && playing);
+                String id = ps == null ? null : ps.songId;
+                boolean playing = ps != null && ps.playing;
+                topSongAdapter.setPlaybackState(id, playing);
             }
         });
     }
 
     private void reapplyStarredSongsPlayback() {
         if (starredSongAdapter != null) {
-            String id = playbackViewModel.getCurrentSongId().getValue();
-            Boolean playing = playbackViewModel.getIsPlaying().getValue();
-            starredSongAdapter.setPlaybackState(id, playing != null && playing);
+            PlaybackViewModel.State ps = playbackViewModel.getPlaybackState().getValue();
+            String id = ps == null ? null : ps.songId;
+            boolean playing = ps != null && ps.playing;
+            starredSongAdapter.setPlaybackState(id, playing);
         }
     }
 
     private void reapplyTopSongsPlayback() {
         if (topSongAdapter != null) {
-            String id = playbackViewModel.getCurrentSongId().getValue();
-            Boolean playing = playbackViewModel.getIsPlaying().getValue();
-            topSongAdapter.setPlaybackState(id, playing != null && playing);
+            PlaybackViewModel.State ps = playbackViewModel.getPlaybackState().getValue();
+            String id = ps == null ? null : ps.songId;
+            boolean playing = ps != null && ps.playing;
+            topSongAdapter.setPlaybackState(id, playing);
         }
     }
 

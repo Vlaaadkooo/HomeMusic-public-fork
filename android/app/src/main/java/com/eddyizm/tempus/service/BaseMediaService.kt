@@ -81,6 +81,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
     }
 
     protected lateinit var exoplayer: ExoPlayer
+    protected lateinit var filteringPlayer: FilteringPlayer
     protected lateinit var mediaLibrarySession: MediaLibrarySession
     protected var sessionCallback: MediaLibrarySession.Callback? = null
     private var upnpRouteProvider: UpnpRouteProvider? = null
@@ -113,6 +114,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
     )
     private var crossfadeTickNumber = 0L
     private var suppressTailStopRelease = false
+    private var dislikedSkipInProgress = false
     private val promotionSeek = PromotionSeekState()
     private var tailMediaId: String? = null
     private var tailQueueIndex: Int = C.INDEX_UNSET
@@ -160,7 +162,8 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
 
     open fun playerInitHook() {
         initializeExoPlayer()
-        initializeMediaLibrarySession(exoplayer)
+        filteringPlayer = FilteringPlayer(exoplayer)
+        initializeMediaLibrarySession(filteringPlayer)
         initializePlayerListener(exoplayer)
         initializeSleepTimer()
         initializeCrossfade()
@@ -424,22 +427,26 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
                 }
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
                     HubDislikes.isDisliked(mediaItem.mediaId)) {
-                    // A running crossfade targets this (skipped) item. Drop it so
-                    // the skip below does not desync the players or replay a slice.
-                    if (isCrossfadeFading()) {
-                        cancelCrossfadeForRouteChange()
-                    }
+                    if (dislikedSkipInProgress) return
+                    dislikedSkipInProgress = true
                     consecutiveDislikedSkips++
                     if (consecutiveDislikedSkips >= player.mediaItemCount.coerceAtLeast(1)) {
                         consecutiveDislikedSkips = 0
                         player.pause()
+                        Handler(Looper.getMainLooper()).postDelayed({ dislikedSkipInProgress = false }, 500)
                         return
                     }
-                    if (player.hasNextMediaItem()) {
-                        player.seekToNextMediaItem()
-                    } else {
-                        player.pause()
+                    // If a crossfade is already carrying us to the next playable
+                    // track, do not seek here: the promotion handoff moves the
+                    // primary there and the disliked track never becomes audible.
+                    if (!isCrossfadeFading()) {
+                        if (player.hasNextMediaItem()) {
+                            player.seekToNextMediaItem()
+                        } else {
+                            player.pause()
+                        }
                     }
+                    Handler(Looper.getMainLooper()).postDelayed({ dislikedSkipInProgress = false }, 500)
                     return
                 }
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
@@ -931,7 +938,8 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
 
     private fun crossfadeAvailable(): Boolean =
         ::exoplayer.isInitialized && ::mediaLibrarySession.isInitialized &&
-            mediaLibrarySession.player === exoplayer
+            ::filteringPlayer.isInitialized &&
+            mediaLibrarySession.player === filteringPlayer
 
     /**
      * Forwards a fact to the coordinator. A finished coordinator is terminal,
@@ -956,6 +964,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             coordinator.state != CrossfadeCoordinator.State.PROMOTING
         ) {
             promotionSeek.clear()
+            if (::filteringPlayer.isInitialized) filteringPlayer.endPromotionMask()
         }
         if (stateBefore != CrossfadeCoordinator.State.IDLE &&
             coordinator.state == CrossfadeCoordinator.State.IDLE
@@ -1004,6 +1013,10 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
 
             if (coordinator.state != CrossfadeCoordinator.State.PROMOTING) {
                 promotionSeek.clear()
+                if (stateBefore == CrossfadeCoordinator.State.PROMOTING &&
+                    ::filteringPlayer.isInitialized) {
+                    filteringPlayer.endPromotionMask()
+                }
             }
 
             scheduleCrossfadeTick()
@@ -1075,7 +1088,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             Log.d(TAG, "crossfade tick #$crossfadeTickNumber promotion primary=$positionMs " +
                 "tail=$tailPositionMs drift=${currentOffsetMs}ms " +
                 "seekLead=${seekLag.leadMs}ms lastSeekLag=${seekLag.lastSeekLagMs}ms " +
-                "state=${exoplayer.playbackState} playing=${exoplayer.isPlaying} pwr=${exoplayer.playWhenReady} loading=${exoplayer.isLoading} vol=${exoplayer.volume}")
+                "playing=${exoplayer.isPlaying} state=${exoplayer.playbackState}")
             logPromotionGainMismatch()
             val residualDriftMs = coordinator.residualDriftMs
             if (residualDriftMs != null && residualDriftMs != lastResidualDriftMs) {
@@ -1332,6 +1345,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             val positionBeforeSeek = exoplayer.currentPosition
             val issuedAtMs = SystemClock.elapsedRealtime()
             promotionSeek.onIssued(targetMs)
+            filteringPlayer.beginPromotionMask()
             exoplayer.seekTo(tailIndex, targetMs)
             seekLag.onSeekIssued(issuedAtMs, positionBeforeSeek)
             Log.d(TAG, "crossfade handoff seek: index=$tailIndex tail=$positionMs " +
@@ -1347,6 +1361,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             exoplayer.volume = 0f
             Log.d(TAG, "crossfade post-takeover align: tail=$target primary=${exoplayer.currentPosition}")
             Handler(Looper.getMainLooper()).post {
+                filteringPlayer.ensurePromotionMask()
                 promotionSeek.onIssued(target)
                 exoplayer.seekTo(target)
                 val unmute = object : Runnable {
@@ -1443,23 +1458,25 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
     }
 
     fun setPlayer(oldPlayer: Player?, newPlayer: Player) {
-        if (oldPlayer === newPlayer) return
+        val mappedNew = if (newPlayer === exoplayer) filteringPlayer else newPlayer
+        val effectiveOld = if (oldPlayer === exoplayer) filteringPlayer else oldPlayer
+        if (effectiveOld === mappedNew) return
         // A route change (Cast/UPnP) must not leave the overlap running on the
         // old output: cancel it, restore the primary volume and free the tail
         // before the session player is swapped.
         cancelCrossfadeForRouteChange()
-        if (oldPlayer != null) {
-            val currentQueue = getQueueFromPlayer(oldPlayer)
-            val currentIndex = oldPlayer.currentMediaItemIndex
-            val currentPosition = oldPlayer.currentPosition
-            val isPlaying = oldPlayer.playWhenReady
-            oldPlayer.stop()
-            newPlayer.setMediaItems(currentQueue, currentIndex, currentPosition)
-            newPlayer.playWhenReady = isPlaying
-            newPlayer.prepare()
+        if (effectiveOld != null) {
+            val currentQueue = getQueueFromPlayer(effectiveOld)
+            val currentIndex = effectiveOld.currentMediaItemIndex
+            val currentPosition = effectiveOld.currentPosition
+            val isPlaying = effectiveOld.playWhenReady
+            effectiveOld.stop()
+            mappedNew.setMediaItems(currentQueue, currentIndex, currentPosition)
+            mappedNew.playWhenReady = isPlaying
+            mappedNew.prepare()
         }
-        mediaLibrarySession.player = newPlayer
-        (sessionCallback as? BaseSessionCallback)?.handlePlayerChanged(oldPlayer, newPlayer)
+        mediaLibrarySession.player = mappedNew
+        (sessionCallback as? BaseSessionCallback)?.handlePlayerChanged(effectiveOld, mappedNew)
     }
 
     /** Offers renderers as routes and moves playback onto one through [setPlayer], as Cast does. */
@@ -1543,7 +1560,11 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
 
     override fun onDestroy() {
         QueuePreloader.cancel()
-        HubPlays.release(mediaLibrarySession.player)
+        if (::filteringPlayer.isInitialized && mediaLibrarySession.player === filteringPlayer) {
+            HubPlays.release(exoplayer)
+        } else {
+            HubPlays.release(mediaLibrarySession.player)
+        }
         QueueAhead.release()
         serviceDestroyed = true
         // Process scoped, so it outlives the service unless it is cleared here.
